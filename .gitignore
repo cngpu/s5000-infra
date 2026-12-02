@@ -1,3 +1,11 @@
 __pycache__/
 *.pyc
+*.pyo
+*.so
+*.o
+*.a
+build/
+.build_cache/
 *.pt.trace.json.gz
+third_party/MT-DeepEP/
+benchmarks/track3_deepep/*_results.json

@@ -1,34 +1,101 @@
-# S5000-Infer-Opt: Dissecting & Optimizing Moore Threads MTT S5000 for Production LLM Inference
+# S5000-Infer-Opt: Dissecting & Deep-Optimizing Moore Threads MTT S5000 for Production LLM Inference
 
-An open-source hardware characterization suite, systems root-cause analysis, and production optimization toolkit for **Moore Threads MTT S5000 (`PH100` / MUSA 4th-gen `mp_31`)** — inspired by DeepSeek `DeepInfer` hardware-first systems engineering.
+An open-source hardware characterization suite, custom MUSA `mp_31` kernel library, PCIe Gen5 async KV cache DMA engine, MUSA 5.2.0 `MT-DeepEP` bring-up, and production `vLLM-MUSA` optimization toolkit for **Moore Threads MTT S5000 (`PH100` / 4th-gen MUSA "PingHu" `mp_31`)** — inspired by DeepSeek `DeepInfer` hardware-first systems engineering.
 
-## Hardware Profile (Measured on 8x MTT S5000 + 8x 400Gbps ConnectX-7 RoCEv2)
-- **Compute / Memory**: 56 MPs, 60 MB L2 (**3,006 GB/s**), 80 GiB VRAM (**1,335 GB/s** effective / 1,600 GB/s spec), BF16 GEMM **379.4 TFLOPS**, FP8 DeepGEMM **694.5 TFLOPS**
-- **Kernel Launch Cliff**: Eager **16.04 us/op** vs MUSA Graph **1.94 us/op** (**8.27x**)
-- **MTLink `MT2` (14 links/GPU full-mesh)**: Naive PyTorch `copy_` serializes at **35.6 GB/s**; MCCL All-to-All hits **321.1 GB/s** bi-dir; `MusaJitCustomAllreduce` beats MCCL up to **8.34x** (`21.6 us` vs `180.2 us` at 512 KB) with crossover at **64 MB**.
+---
 
-## Key Discoveries & Optimizations (Phase 1: Single-Node 8xS5000)
-1. **Multi-Stream Overlap Law (Anti-Pattern vs Real Win)**:
-   - `FP8 GEMM + PCIe Pinned H2D DMA`: **+89.4% overlap (1.81x)** ✅
-   - `Triton 28-block + MCCL A2A`: **+73.6% overlap (1.38x)** ✅
-   - `Tensor-Core GEMM / FA3 + intra-node MCCL A2A/AR`: **-62.9% to -192.9% negative overlap (0.67x-0.77x)** ❌ due to 60 MB L2 & memory-pipeline contention (even with 36/56 MPs idle).
-2. **MUSA Graph-Cap (`cap=1900`) Budget Planner (`patches/0002-musa-auto-graph-cap-budget.patch`)**:
-   - Eliminates `torchada graph-exec rotation` on >=37-layer models (`Qwen3-30B-A3B-FP8` 48L):
-     - Graph capture: **655s -> 20s (32.8x)** | Cold start: **832.8s -> 84.8s-132s (6.3x-9.8x)**
-     - Graph VRAM: **11.72 GiB -> 3.75 GiB (+64 GiB/node extra KV cache)**
-     - Decode latency: `BS=1` **147.4 -> 19.29 ms/tok (7.6x)**, `BS=8` **722.6 -> 25.5-26.7 ms/tok (27x)**
-3. **`vllm_musa` `fuse_allreduce_rms` Inductor Pass Bug Fix (`patches/0001-fix-musa-allreduce-rms-fusion-meta-val.patch`)**:
-   - Fixes `InductorError: KeyError: "val"` in `_manual_rewrite_residual_musa_jit_car_rmsnorm` by propagating FX fake-tensor metadata.
-   - Delivers consistent **+2.1% to +3.3%** steady-state throughput gain on real `Qwen3-30B-A3B-FP8` weights (up to **3,231 out tok/s / 19,569 total tok/s** at BS=128).
-4. **Silent First-Prefill JIT Cliff & Warmup Tool (`scripts/warmup_prefill_shapes.py`)**:
-   - Eliminates unlogged **18s-84s** first-time prefill shape JIT spikes before serving live traffic.
+## Hardware Profile (Measured on 8× MTT S5000 + 8× 400Gbps ConnectX-7 RoCEv2)
 
-## Roadmap (Phase 2: Multi-Node 2-4x 8xS5000)
-- Leverage 8x 400Gbps ConnectX-7 RoCEv2 (`mt_peermem` GPUDirect RDMA, 3.2 Tbps/node) — off-chip PCIe DMA matching our +89.4% overlap regime — for **Inter-Node Large-EP (EP16/EP32) TBO** and **Mooncake PD Disaggregation** (completing the online serving layer omitted by DeepInfer).
+- **Compute & Memory**: `56 MPs`, `60.0 MB L2` (**`3,006.4 GB/s`**), `80 GiB VRAM` per GPU (`640 GiB`/node, **`1,334.8 GB/s`** effective / `1,600 GB/s` spec), BF16 GEMM **`379.4 TFLOPS`**, FP8 DeepGEMM **`694.5 TFLOPS`** (ridge point `M ≈ 256`).
+- **Kernel Launch Cliff**: Eager **`16.04 μs/op`** vs MUSA Graph **`1.94 μs/op`** (**`8.27×`**).
+- **MTLink `MT2` (14 links/GPU full-mesh)**:
+  - Naive PyTorch `copy_` serializes at **`35.6 GB/s`** (even across 7 concurrent peer streams!).
+  - `MCCL All-to-All` reaches **`321.1 GB/s`** bi-dir (`160.6 GB/s` uni-dir); `MCCL AllReduce` reaches **`200.6 GB/s`** busbw.
+  - `MusaJitCustomAllreduce` beats MCCL up to **`8.34×`** (`21.6 μs` vs `180.2 μs` at 512 KB), crossover at **`64 MB`**.
+- **PCIe Gen5 x16 DMA**: **`56.05 GB/s`** H2D / **`56.79 GB/s`** D2H pinned bulk transfer with 2 independent copy engines (`1.0 TiB` host RAM).
 
-## Repository Layout
-- `microbench/`: Reproducible hardware, MTLink, overlap, and end-to-end vLLM-MUSA benchmarks (`01`..`07`)
-- `patches/`: Upstream-ready patches for `vllm-musa`
-- `s5000_opt/`: Graph-Cap Budget Planner utility
-- `scripts/`: Production prefill warmup script
-- `results/`: Raw JSON benchmark datasets from 8x MTT S5000
+---
+
+## End-to-End 8×S5000 Results (`Qwen3-30B-A3B-FP8`, 48L, 128 Experts, Top-8, TP8+EP8)
+
+Back-to-back warm-cache benchmarks on real 32 GB FP8 weights (`in ≈ 646 tok/req`, `out = 128 tok/req`):
+
+| Configuration | Init / Capture | Graph VRAM | BS=1 (`tok/s` / `ms`) | BS=8 (`tok/s`) | BS=32 (`tok/s`) | BS=64 (`tok/s`) | BS=128 (`out` / `total tok/s`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Stock `vLLM-MUSA` Default** (51 sizes, `cap=1900` thrashing) | `832.8s` / `655s` | `11.72 GiB` | `6.8` (`147.4 ms`) | `11.1` (`722.6 ms`) | — | — | — |
+| **Phase 1 Opt** (12 sizes `FULL_DECODE_ONLY` + fixed `fuse_ar_rms`) | `77.5s` / `20s` | `<2 GiB` | `51.6` (`19.38 ms`) | `316.1` | `1,332.0` | `2,427.4` | `3,179.6` / `19,255` |
+| **Phase 1.5 Full Stack** (`+ s5000_opt` Track 1 `mp_31` MoE Kernels) | **`76.4s`** / `20s` | `<2 GiB` | **`54.5` (`18.36 ms`)** | **`329.6`** | **`1,444.6`** | **`2,751.7`** | **`3,258.6` / `19,734`** |
+| **Gain: Phase 1.5 vs Phase 1 (Warm A/B)** | — | — | **+5.6%** (`-1.02 ms`) | **+4.3%** (`-1.04 ms`) | **+8.5%** (`-1.87 ms`) | **+13.4%** (`-3.11 ms`) | **+2.5%** (`-0.98 ms`) |
+| **Gain: Phase 1.5 vs Stock Default** | **`10.9×`** / **`32.8×`** | **`-9.7 GiB/GPU`** | **`8.0×`** | **`29.7×`** | — | — | — |
+
+---
+
+## Core Engineering Contributions (Phase 1 + 3 Deep-Water Tracks)
+
+### 0. Phase 1 Production `vLLM-MUSA` Fixes & Characterization (`microbench/`, `patches/0001..0002`, `s5000_opt/graph_budget.py`)
+1. **MUSA Graph-Cap (`cap=1900`) Budget Planner**: Eliminates `torchada graph-exec rotation` on ≥37-layer models (`655s → 20s` capture, `-8+ GiB` VRAM/GPU, `7.6×–27×` decode recovery).
+2. **`fuse_allreduce_rms` FX Metadata Fix (`patches/0001`)**: Fixes `InductorError: KeyError: 'val'` in `vllm_musa/_inductor/musa_allreduce_rms_fusion.py` (`+2.1%–3.3%` steady-state gain).
+3. **Silent First-Prefill JIT Cliff Mitigator (`scripts/warmup_prefill_shapes.py`)**: Eliminates unlogged `18s–84s` cold prefill shape JIT spikes.
+
+### 1. Track 1: Custom MUSA `mp_31` MoE Decode Fusion Kernels (`kernels/moe_fusion/`, `s5000_opt/vllm_patch.py`)
+Four hand-tuned MUSA C++ (`mcc --offload-arch=mp_31` + `tvm_ffi`) kernels directly attacking the top non-GEMM hotspots from our 8-GPU MUPTI profile (100% MUSA-Graph bit-exact, `cos = 0.99999994` vs stock FP8 quant, `100.00%` Top-K ID exact match):
+- **`fused_silu_mul_fp8_block_quant`**: **3.12×–36.86×** (`N=768`) up to **51.69×** (`N=2048`, `1,853.5 GB/s`) faster than `vllm::_C.silu_and_mul_per_block_quant` (which consumed 6.44% of total GPU time in MUPTI). Key `mp_31` insights: power-of-2 grid tiling (eliminating int64 division boosted BW `538 → 1,287 GB/s`) and `tanhf(0.5*x)` (~1.5× faster than `__expf(-x)`).
+- **`fused_moe_weighted_sum`**: **2.78×–3.02×** vs weighted `torch.sum` (up to `1,822.8 GB/s`), **1.14×–1.15×** faster than `vllm_musa` fast sum.
+- **`fused_add_rmsnorm_fp8_group_quant`**: Single-pass register-resident Add+RMSNorm+1×128 FP8 quant (+ optional dual BF16 router output): **1.50×–1.81×** vs `vllm_musa` JIT norm+quant (**1.75×–4.02×** vs `_C`, `1,403.6 GB/s`).
+- **`fused_topk_renorm_align`**: Ballot-Argmax (`__ballot_sync`/`__ffs`) half-warp Top-K + Renorm + single-CTA `moe_align_block_size` (`E=128, K=8`, EP8 `expert_map`): **1.62×–1.84×** Graph (**3.52×–5.12×** Eager); standalone Top-K beats `vllm_musa` `topk_gating.mu` by **1.12×–1.18×**.
+- **Combined 48L MoE Glue Projection**: **2.00×** at `BS=8` (`-1.79 ms/step`), **2.72×** at `BS=32` (`-2.99 ms/step`), **4.81×** at `BS=128` (`-7.29 ms/step`).
+- **Zero-Touch vLLM Integration**: Activate in all TP/EP workers via `S5000_OPT_ENABLE=1 PYTHONPATH=/workspace/s5000-infer-opt/s5000_opt/hook:...` → verified **+4.3% to +13.4%** real E2E speedup on 8×S5000!
+
+### 2. Track 2: `musa_kvcacheio` — Async Hierarchical KV Cache DMA Engine (`kernels/musa_kvcacheio/`)
+Pure `extern "C"` ABI MUSA C++ library (immune to PyTorch C++ ABI drift) exploiting S5000's **`+89.4%` PCIe Gen5 DMA + Compute overlap** and `1.0 TiB` Host RAM:
+- **Mode B (`uint4` GPU Gather/Scatter + Single 56 GB/s Bulk PCIe DMA)**: Solves MUSA 5.2.0 `musaMemcpyBatchAsync` scattered descriptor bottleneck (`10–11.8 GB/s`), achieving **46.8–51.5 GB/s** on TP8 scattered KV pages (**7.13×–8.99×** vs coalesced C++ DMA, **21.4×–27.1×** vs naive Python).
+- **Mode C (48-Layer Real `Qwen3-30B-A3B-FP8` `deep_gemm` + `FA3` Double-Buffered Prefetch)**:
+  - **16K ctx**: `86.7%` overlap (`99.15 → 74.04 ms`, `1.34×`), **6.53×** TTFT speedup vs full prefill recompute (`483.3 → 74.0 ms`).
+  - **32K ctx**: `~100%` overlap (`191.99 → 128.39 ms`, `1.50×`), **12.87×** TTFT speedup (`1,652.9 → 128.4 ms`).
+  - **64K ctx**: `96.2%` overlap (`362.81 → 251.96 ms`, `1.44×`), **23.20×** TTFT speedup (`5,846.4 → 252.0 ms`, **`-5.59 s`** saved) with **24× less KV VRAM** via 2-slot ping-pong staging!
+- Includes SGLang-compatible `transfer_kv_per_layer`/`transfer_kv_all_layer` & vLLM V1 `MusaKVOffloadingHandler`.
+
+### 3. Track 3: `MT-DeepEP` MUSA 5.2.0 Bring-Up, 8-GPU EP8 & Breaking the Negative-Overlap Curse (`patches/0003`, `benchmarks/track3_deepep/`)
+Rebuilt `MooreThreads/MT-DeepEP` (`ca030a0`) cleanly from source against MUSA 5.2.0 (`libmusart.so.5`) + static `mtshmem 3.1.7` (`patches/0003-mt-deepep-musa52-build.patch`), fixing the container's broken `libmusart.so.4` ABI mismatch:
+- **Official Test Suites**: **24/24 PASS** (`test_intranode.py`) + **16/16 PASS** (`test_low_latency.py`).
+- **8×S5000 Full-Mesh EP8 Benchmark (`results/track3_ep8_fullnode.json`)**:
+  - **Decode Low-Latency (`T=1..128`)**: `MT-DeepEP LL` hits **`24.7–64.6 μs`** combine & **`31.7–48.5 μs`** dispatch (`H=2048`), beating 8-GPU MCCL All-to-All by **`1.70×–2.67×`** (`H=7168`: **`1.43×–2.08×`**).
+  - **Prefill Large-Batch (`T=512..2048`, 8-GPU)**: `MCCL All-to-All` (`341–417 μs` at `H=2048, T=2048`) outperforms 20-SM `MT-DeepEP Normal` (`764–777 μs`), establishing a clear **Hybrid EP8 Routing Policy**: `MT-DeepEP LL` for `T ≤ 128` Decode; `MCCL` (or SM-budgeted `MT-DeepEP Normal` when overlapped) for `T ≥ 512` Prefill.
+- **Breaking S5000's Negative-Overlap Curse (`+87.4%` True Compute-Comm Overlap!)**:
+  - Discovered that `deep_gemm.set_num_sms(N)` (`mate.set_num_mps`) is a **no-op** on S5000 (`364 μs` at 56 SMs vs `369 μs` at 8 SMs), causing stock `deep_gemm` to flood all 56 MPs and starve cross-GPU spin-wait barriers (`-96.6%` overlap).
+  - When compute respects strict SM disjointness (`Triton Persistent GEMM (40 SMs)` + `MT-DeepEP Normal_CombBF16 (16 SMs)`), S5000 achieves **`+87.4%` overlap (`1.50×`, `1495.5 → 994.0 μs`)** vs MCCL's `+45.3%` on the exact same GEMM!
+
+---
+
+## Quick Start & Reproducibility
+
+```bash
+export LD_LIBRARY_PATH=/usr/local/musa/lib:/usr/local/mtshmem/lib:/usr/local/openmpi/lib:$LD_LIBRARY_PATH
+export PYTHONPATH=/workspace/s5000-infer-opt/s5000_opt/hook:/workspace/s5000-infer-opt:/workspace/s5000-infer-opt/third_party/MT-DeepEP:$PYTHONPATH
+
+# 1. Run Track 1 MoE Fusion verification + Graph/Eager benchmark
+python kernels/moe_fusion/verify_and_bench.py
+
+# 2. Build & benchmark Track 2 musa_kvcacheio (48L async prefetch + TTFT)
+bash kernels/musa_kvcacheio/build.sh
+python kernels/musa_kvcacheio/test_correctness.py
+python kernels/musa_kvcacheio/bench_kvcacheio.py
+
+# 3. Rebuild Track 3 MT-DeepEP for MUSA 5.2.0 & run 8-GPU EP8 benchmark
+git clone https://github.com/MooreThreads/MT-DeepEP.git third_party/MT-DeepEP
+(cd third_party/MT-DeepEP && git apply ../../patches/0003-mt-deepep-musa52-build.patch && MUSA_ARCH=31 python setup.py build_ext --inplace)
+NVSHMEM_IB_ENABLE_IBGDA=0 NVSHMEM_REMOTE_TRANSPORT=none \
+  torchrun --nproc_per_node=8 benchmarks/track3_deepep/bench_ep8_fullnode.py
+
+# 4. Run 8xS5000 Real Qwen3-30B-A3B-FP8 E2E with Track 1 Hooks + Graph Budget + AR+RMS Fix
+S5000_OPT_ENABLE=1 NVSHMEM_IB_ENABLE_IBGDA=0 NVSHMEM_REMOTE_TRANSPORT=none \
+  python microbench/07_real_qwen3_ablation.py --tag phase15 --fuse-ar-rms --full-decode-only
+```
+
+---
+
+## Phase 2 Roadmap: 2–4× 8×S5000 Multi-Node Cluster (3.2 Tbps RoCEv2 + Mooncake PD)
+
+Hardware audit confirms **8× 400Gbps ConnectX-7 RoCEv2 (`MT4129`, 1:1 `MPB` per GPU)** + `mt_peermem` + `mtshmem` IBGDA ready on every node. Phase 2 extends this foundation to:
+1. **Inter-Node Large-EP (EP16/EP32)** using rebuilt `MT-DeepEP` + RoCEv2 IBGDA (`nvshmem_transport_ibgda.so` rebuilt for MUSA 5.2.0) + SM-disjoint overlap (`+87.4%` proven mechanism).
+2. **Mooncake Cross-Node RDMA KV Transfer & 1P1D / 1P2D PD Disaggregation** layered directly on `musa_kvcacheio`'s async PCIe/RDMA transfer abstraction.

@@ -1,0 +1,135 @@
+diff --git a/csrc/CMakeLists.txt b/csrc/CMakeLists.txt
+index d695751..d848dce 100644
+--- a/csrc/CMakeLists.txt
++++ b/csrc/CMakeLists.txt
+@@ -28,7 +28,10 @@ else()
+ endif()
+ message("PYTHON_PACKAGE_PATH: ${PYTHON_PACKAGE_PATH}")
+ 
+-find_package(pybind11 REQUIRED HINTS ${PYTHON_PACKAGE_PATH}/pybind11/share/cmake/pybind11)
++find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
++set(Python_VERSION "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
++set(PYTHON_INCLUDE_DIRS "${Python3_INCLUDE_DIRS}")
++find_package(pybind11 QUIET HINTS ${PYTHON_PACKAGE_PATH}/pybind11/share/cmake/pybind11)
+ include(TorchMusaConfig.cmake)
+ 
+ if(DEFINED ENV{NVSHMEM_DIR})
+@@ -74,7 +77,16 @@ endif()
+ add_subdirectory(kernels)
+ 
+ # Link CPP and MUSA together
+-pybind11_add_module(deep_ep_cpp NO_EXTRAS deep_ep.cpp)
++if(TARGET pybind11::module)
++  pybind11_add_module(deep_ep_cpp NO_EXTRAS deep_ep.cpp)
++else()
++  add_library(deep_ep_cpp MODULE deep_ep.cpp)
++  execute_process(
++    COMMAND ${Python3_EXECUTABLE} -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'), end='')"
++    OUTPUT_VARIABLE PYTHON_EXT_SUFFIX
++  )
++  set_target_properties(deep_ep_cpp PROPERTIES PREFIX "" SUFFIX "${PYTHON_EXT_SUFFIX}")
++endif()
+ set_target_properties(deep_ep_cpp PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+ target_compile_options(deep_ep_cpp PRIVATE ${EXTRA_FLAGS})
+ message("TorchMusa_LIBRARIES: ${TorchMusa_LIBRARIES}")
+diff --git a/csrc/TorchMusaConfig.cmake b/csrc/TorchMusaConfig.cmake
+index 139af21..e3bb237 100644
+--- a/csrc/TorchMusaConfig.cmake
++++ b/csrc/TorchMusaConfig.cmake
+@@ -12,8 +12,13 @@ list(APPEND TorchMusa_LIBRARIES ${TorchPython_LIBRARY})
+ list(APPEND CMAKE_PREFIX_PATH "${PYTHON_PACKAGE_PATH}/torch/share/cmake/Torch")
+ find_package(Torch REQUIRED)
+ 
+-find_library(PYTHON_LIBRARY python${Python_VERSION} PATHS "${PYTHON_PACKAGE_PATH}/../.." REQUIRED)
+-list(APPEND TorchMusa_LIBRARIES ${PYTHON_LIBRARY})
++find_library(PYTHON_LIBRARY python${Python_VERSION} PATHS "${PYTHON_PACKAGE_PATH}/../.." "/usr/lib/x86_64-linux-gnu")
++if(PYTHON_LIBRARY)
++  list(APPEND TorchMusa_LIBRARIES ${PYTHON_LIBRARY})
++elseif(Python3_LIBRARIES)
++  list(APPEND TorchMusa_LIBRARIES ${Python3_LIBRARIES})
++endif()
++list(APPEND TorchMusa_LIBRARIES ${TORCH_LIBRARIES})
+ 
+ list(APPEND TorchMusa_INCLUDE_DIRS ${PYTHON_PACKAGE_PATH})
+ message("TORCH_INCLUDE_DIRS: ${TORCH_INCLUDE_DIRS}")
+diff --git a/csrc/deep_ep.cpp b/csrc/deep_ep.cpp
+index 2757895..0874280 100644
+--- a/csrc/deep_ep.cpp
++++ b/csrc/deep_ep.cpp
+@@ -2056,7 +2056,7 @@ Buffer::low_latency_dispatch(const torch::Tensor& x,
+             round_scale,
+             use_ue8m0,
+             workspace,
+-            num_device_sms,
++            std::getenv("DEEP_EP_LL_NUM_SMS") ? std::atoi(std::getenv("DEEP_EP_LL_NUM_SMS")) : num_device_sms,
+             launch_stream,
+             phases);
+     };
+@@ -2177,7 +2177,7 @@ std::tuple<torch::Tensor, std::optional<EventHandle>, std::optional<std::functio
+                               num_ranks,
+                               use_logfmt,
+                               workspace,
+-                              num_device_sms,
++                              std::getenv("DEEP_EP_LL_NUM_SMS") ? std::atoi(std::getenv("DEEP_EP_LL_NUM_SMS")) : num_device_sms,
+                               launch_stream,
+                               phases,
+                               zero_copy);
+diff --git a/csrc/kernels/internode_ll.cu b/csrc/kernels/internode_ll.cu
+index 902a863..701b05f 100644
+--- a/csrc/kernels/internode_ll.cu
++++ b/csrc/kernels/internode_ll.cu
+@@ -195,8 +195,10 @@ __global__ __launch_bounds__(1024, 1) void dispatch(void* packed_recv_x,
+ 
+     __shared__ nvshmemi_ibgda_device_qp_t shared_qp_arr[NUM_MAX_EXPERTS_SHARED];
+     if constexpr (smallNumExperts) {
+-        for (int expert_id = thread_id; expert_id < num_experts; expert_id += blockDim.x) {
+-            memcpy_global2shared(shared_qp_arr + expert_id, ibgda_get_state()->globalmem.rcs + expert_id, 1);
++        if (ibgda_get_state()->num_devices_initialized > 0 && ibgda_get_state()->globalmem.rcs != nullptr) {
++            for (int expert_id = thread_id; expert_id < num_experts; expert_id += blockDim.x) {
++                memcpy_global2shared(shared_qp_arr + expert_id, ibgda_get_state()->globalmem.rcs + expert_id, 1);
++            }
+         }
+     }
+ 
+@@ -327,7 +329,8 @@ __global__ __launch_bounds__(1024, 1) void dispatch(void* packed_recv_x,
+         int reduce_warp_id = (warp_id - (num_warps - fixed_num_reduced_warps));
+         if (sm_id == 0) {
+             // The first SM is also responsible for checking QPs
+-            EP_DEVICE_ASSERT(ibgda_get_state()->num_rc_per_pe >= num_local_experts);
++            if (ibgda_get_state()->num_devices_initialized > 0)
++                EP_DEVICE_ASSERT(ibgda_get_state()->num_rc_per_pe >= num_local_experts);
+ 
+             // The first SM is also responsible for cleaning the next buffer
+             // #pragma unroll
+@@ -836,8 +839,10 @@ __global__ __launch_bounds__(1024, 1) void combine(void* combined_x,
+ 
+     __shared__ nvshmemi_ibgda_device_qp_t shared_qp_arr[NUM_MAX_EXPERTS_SHARED];
+     if constexpr (smallNumExperts) {
+-        for (int expert_id = thread_id; expert_id < num_experts; expert_id += blockDim.x) {
+-            memcpy_global2shared(shared_qp_arr + expert_id, ibgda_get_state()->globalmem.rcs + expert_id, 1);
++        if (ibgda_get_state()->num_devices_initialized > 0 && ibgda_get_state()->globalmem.rcs != nullptr) {
++            for (int expert_id = thread_id; expert_id < num_experts; expert_id += blockDim.x) {
++                memcpy_global2shared(shared_qp_arr + expert_id, ibgda_get_state()->globalmem.rcs + expert_id, 1);
++            }
+         }
+         __syncthreads_lm();
+     }
+diff --git a/deep_ep/buffer.py b/deep_ep/buffer.py
+index df50ce3..00f86ac 100644
+--- a/deep_ep/buffer.py
++++ b/deep_ep/buffer.py
+@@ -113,7 +113,13 @@ class Buffer:
+             # Enable IBGDA
+             assert num_qps_per_rank > 0
+             os.environ['NVSHMEM_DISABLE_P2P'] = '0' if allow_nvlink_for_low_latency_mode else '1'
+-            os.environ['NVSHMEM_IB_ENABLE_IBGDA'] = '1'
++            # On single-node intra-node MTLink P2P, disable IBGDA/remote transport by default if unset
++            # so MUSA 5.2.0 does not attempt to dlopen MUSA 4.x libnvshmem_transport_ibgda.so.3
++            is_single_node_p2p = (self.runtime.get_num_rdma_ranks() == 1 and allow_nvlink_for_low_latency_mode)
++            default_ibgda = '0' if is_single_node_p2p else '1'
++            os.environ['NVSHMEM_IB_ENABLE_IBGDA'] = os.environ.get('NVSHMEM_IB_ENABLE_IBGDA', default_ibgda)
++            if is_single_node_p2p and os.environ['NVSHMEM_IB_ENABLE_IBGDA'] == '0':
++                os.environ.setdefault('NVSHMEM_REMOTE_TRANSPORT', 'none')
+             os.environ['NVSHMEM_IBGDA_FORCE_NIC_BUF_MEMTYPE'] = os.environ.get('NVSHMEM_IBGDA_FORCE_NIC_BUF_MEMTYPE', 'hostmem')
+             os.environ['NVSHMEM_IBGDA_NIC_HANDLER'] = os.environ.get('NVSHMEM_IBGDA_NIC_HANDLER', 'gpu')
+             os.environ['NVSHMEM_IBGDA_NUM_REQUESTS_IN_BATCH'] = os.environ.get('NVSHMEM_IBGDA_NUM_REQUESTS_IN_BATCH', '4')

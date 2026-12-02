@@ -1,0 +1,171 @@
+{
+  "world_size": 8,
+  "num_experts": 128,
+  "top_k": 8,
+  "configs": [
+    {
+      "hidden": 2048,
+      "rows": [
+        {
+          "T": 1,
+          "ll_disp_fp8_us": 35.77,
+          "ll_comb_bf16_us": 24.74,
+          "norm_disp_fp8_us": 99.61,
+          "norm_comb_bf16_us": 84.46,
+          "mccl_fp8_us": 79.29,
+          "mccl_bf16_us": 66.04,
+          "speedup_disp": 2.22,
+          "speedup_comb": 2.67
+        },
+        {
+          "T": 8,
+          "ll_disp_fp8_us": 31.7,
+          "ll_comb_bf16_us": 26.89,
+          "norm_disp_fp8_us": 180.36,
+          "norm_comb_bf16_us": 86.87,
+          "mccl_fp8_us": 60.27,
+          "mccl_bf16_us": 60.67,
+          "speedup_disp": 1.9,
+          "speedup_comb": 2.26
+        },
+        {
+          "T": 32,
+          "ll_disp_fp8_us": 35.86,
+          "ll_comb_bf16_us": 31.57,
+          "norm_disp_fp8_us": 86.46,
+          "norm_comb_bf16_us": 80.18,
+          "mccl_fp8_us": 69.58,
+          "mccl_bf16_us": 72.63,
+          "speedup_disp": 1.94,
+          "speedup_comb": 2.3
+        },
+        {
+          "T": 64,
+          "ll_disp_fp8_us": 38.19,
+          "ll_comb_bf16_us": 43.48,
+          "norm_disp_fp8_us": 90.44,
+          "norm_comb_bf16_us": 121.33,
+          "mccl_fp8_us": 73.13,
+          "mccl_bf16_us": 84.11,
+          "speedup_disp": 1.91,
+          "speedup_comb": 1.93
+        },
+        {
+          "T": 128,
+          "ll_disp_fp8_us": 48.52,
+          "ll_comb_bf16_us": 64.57,
+          "norm_disp_fp8_us": 134.98,
+          "norm_comb_bf16_us": 140.55,
+          "mccl_fp8_us": 84.32,
+          "mccl_bf16_us": 109.52,
+          "speedup_disp": 1.74,
+          "speedup_comb": 1.7
+        },
+        {
+          "T": 512,
+          "ll_disp_fp8_us": null,
+          "ll_comb_bf16_us": null,
+          "norm_disp_fp8_us": 265.66,
+          "norm_comb_bf16_us": 279.73,
+          "mccl_fp8_us": 169.56,
+          "mccl_bf16_us": 375.18,
+          "speedup_disp": 0.64,
+          "speedup_comb": 1.34
+        },
+        {
+          "T": 2048,
+          "ll_disp_fp8_us": null,
+          "ll_comb_bf16_us": null,
+          "norm_disp_fp8_us": 764.29,
+          "norm_comb_bf16_us": 776.51,
+          "mccl_fp8_us": 341.53,
+          "mccl_bf16_us": 416.54,
+          "speedup_disp": 0.45,
+          "speedup_comb": 0.54
+        }
+      ]
+    },
+    {
+      "hidden": 7168,
+      "rows": [
+        {
+          "T": 1,
+          "ll_disp_fp8_us": 41.32,
+          "ll_comb_bf16_us": 32.85,
+          "norm_disp_fp8_us": 107.03,
+          "norm_comb_bf16_us": 156.1,
+          "mccl_fp8_us": 69.65,
+          "mccl_bf16_us": 68.35,
+          "speedup_disp": 1.69,
+          "speedup_comb": 2.08
+        },
+        {
+          "T": 8,
+          "ll_disp_fp8_us": 43.02,
+          "ll_comb_bf16_us": 37.03,
+          "norm_disp_fp8_us": 123.61,
+          "norm_comb_bf16_us": 166.94,
+          "mccl_fp8_us": 69.62,
+          "mccl_bf16_us": 71.74,
+          "speedup_disp": 1.62,
+          "speedup_comb": 1.94
+        },
+        {
+          "T": 32,
+          "ll_disp_fp8_us": 73.57,
+          "ll_comb_bf16_us": 52.39,
+          "norm_disp_fp8_us": 109.27,
+          "norm_comb_bf16_us": 208.58,
+          "mccl_fp8_us": 83.18,
+          "mccl_bf16_us": 102.52,
+          "speedup_disp": 1.13,
+          "speedup_comb": 1.96
+        },
+        {
+          "T": 64,
+          "ll_disp_fp8_us": 56.41,
+          "ll_comb_bf16_us": 86.36,
+          "norm_disp_fp8_us": 147.69,
+          "norm_comb_bf16_us": 232.17,
+          "mccl_fp8_us": 108.02,
+          "mccl_bf16_us": 157.89,
+          "speedup_disp": 1.91,
+          "speedup_comb": 1.83
+        },
+        {
+          "T": 128,
+          "ll_disp_fp8_us": 81.89,
+          "ll_comb_bf16_us": 172.66,
+          "norm_disp_fp8_us": 191.61,
+          "norm_comb_bf16_us": 249.65,
+          "mccl_fp8_us": 156.3,
+          "mccl_bf16_us": 246.68,
+          "speedup_disp": 1.91,
+          "speedup_comb": 1.43
+        },
+        {
+          "T": 512,
+          "ll_disp_fp8_us": null,
+          "ll_comb_bf16_us": null,
+          "norm_disp_fp8_us": 416.86,
+          "norm_comb_bf16_us": 544.32,
+          "mccl_fp8_us": 337.72,
+          "mccl_bf16_us": 392.25,
+          "speedup_disp": 0.81,
+          "speedup_comb": 0.72
+        },
+        {
+          "T": 2048,
+          "ll_disp_fp8_us": null,
+          "ll_comb_bf16_us": null,
+          "norm_disp_fp8_us": 1352.0,
+          "norm_comb_bf16_us": 1655.68,
+          "mccl_fp8_us": 726.39,
+          "mccl_bf16_us": 1208.78,
+          "speedup_disp": 0.54,
+          "speedup_comb": 0.73
+        }
+      ]
+    }
+  ]
+}

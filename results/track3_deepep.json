@@ -1,0 +1,1129 @@
+{
+  "track": "track3_deepep",
+  "environment": {
+    "device": "MTT S5000",
+    "num_sms_per_gpu": 56,
+    "gpus_used": "4,5,6,7 (4x MTT S5000)",
+    "world_size": 4,
+    "musa_toolkit": "5.2.0 (mcc 5.2.0, libmusart.so.5, --offload-arch=mp_31)",
+    "mtshmem": "3.1.7 (static libnvshmem_host.a + libnvshmem_device.a linked to libmusart.so.5)",
+    "torch_version": "2.11.0.post2",
+    "torch_musa_version": "2.11.0.post2+7896673",
+    "mt_deepep_repo": "https://github.com/MooreThreads/MT-DeepEP",
+    "mt_deepep_commit": "ca030a01450309bc4345ade8d143596e853f6068",
+    "built_extension_path": "/workspace/s5000-infer-opt/third_party/MT-DeepEP/deep_ep_cpp.cpython-310-x86_64-linux-gnu.so",
+    "patch_path": "/workspace/s5000-infer-opt/patches/0003-mt-deepep-musa52-build.patch"
+  },
+  "build_fixes_summary": [
+    "CMakeLists.txt: Fallback to Python3 + torch-bundled pybind11 headers when standalone pybind11 CMake config is absent in sglang-default venv.",
+    "TorchMusaConfig.cmake: Add /usr/lib/x86_64-linux-gnu libpython search path and link TORCH_LIBRARIES for torch_musa 2.11.0.post2.",
+    "csrc/kernels/internode_ll.cu: Guard 3 unconditional ibgda_get_state()->globalmem.rcs / num_rc_per_pe accesses with num_devices_initialized > 0 so pure intra-node MTLink P2P low-latency mode runs natively without dlopen-ing MUSA 4.x nvshmem_transport_ibgda.so.3 (which had DT_NEEDED libmusart.so.4).",
+    "deep_ep/buffer.py: Auto-default NVSHMEM_IB_ENABLE_IBGDA=0 and NVSHMEM_REMOTE_TRANSPORT=none on single-node MTLink P2P (num_rdma_ranks==1 & allow_nvlink_for_low_latency_mode=True) unless overridden by user env.",
+    "csrc/deep_ep.cpp: Optional DEEP_EP_LL_NUM_SMS env var to allow SM-budgeted low-latency kernel concurrency experiments."
+  ],
+  "correctness": {
+    "official_test_intranode_4gpu": "24/24 PASS (BF16, FP8, with/without top-k, async=True/False, previous=True/False)",
+    "official_test_low_latency_4gpu": "16/16 PASS (BF16, FP8, round_scale, UE8M0, return_recv_hook=True/False)",
+    "benchmark_suite_checks": {
+      "normal": [
+        {
+          "hidden": 2048,
+          "bf16_cosine_diff": 0.0,
+          "bf16_max_abs_err": 0.0,
+          "fp8_cosine_diff": 0.00031046,
+          "bf16_pass": true,
+          "fp8_pass": true
+        },
+        {
+          "hidden": 7168,
+          "bf16_cosine_diff": 0.0,
+          "bf16_max_abs_err": 0.0,
+          "fp8_cosine_diff": 0.0003104,
+          "bf16_pass": true,
+          "fp8_pass": true
+        }
+      ],
+      "low_latency": [
+        {
+          "hidden": 2048,
+          "bf16_cosine_diff": 0.0,
+          "fp8_cosine_diff": 0.00016687,
+          "ue8m0_recv_count_match": true,
+          "bf16_pass": true,
+          "fp8_pass": true
+        },
+        {
+          "hidden": 7168,
+          "bf16_cosine_diff": 0.0,
+          "fp8_cosine_diff": 0.00016667,
+          "ue8m0_recv_count_match": true,
+          "bf16_pass": true,
+          "fp8_pass": true
+        }
+      ]
+    }
+  },
+  "latency_and_bandwidth": [
+    {
+      "hidden": 2048,
+      "num_tokens": 1,
+      "normal": {
+        "recv_tokens": 4,
+        "layout_us": 59.42,
+        "dispatch_bf16_us": 58.91,
+        "dispatch_fp8_us": 59.78,
+        "combine_bf16_us": 48.88,
+        "dispatch_bf16_bw_gbs": 0.28,
+        "dispatch_fp8_bw_gbs": 0.14,
+        "combine_bf16_bw_gbs": 0.34
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 25.52,
+        "dispatch_fp8_us": 28.52,
+        "combine_bf16_us": 23.45,
+        "dispatch_bf16_bw_gbs": 1.28,
+        "dispatch_fp8_bw_gbs": 0.59,
+        "combine_bf16_bw_gbs": 1.4
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 46.55,
+        "a2a_bf16_topk_bw_gbs": 0.7,
+        "a2a_fp8_topk_us": 45.81,
+        "a2a_fp8_topk_bw_gbs": 0.36,
+        "a2a_bf16_dedup_us": 45.89,
+        "a2a_bf16_dedup_bw_gbs": 0.36
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 0.77,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 0.95,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.61,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.99
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 8,
+      "normal": {
+        "recv_tokens": 30,
+        "layout_us": 58.94,
+        "dispatch_bf16_us": 58.91,
+        "dispatch_fp8_us": 59.43,
+        "combine_bf16_us": 60.61,
+        "dispatch_bf16_bw_gbs": 2.09,
+        "dispatch_fp8_bw_gbs": 1.07,
+        "combine_bf16_bw_gbs": 2.03
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 27.46,
+        "dispatch_fp8_us": 29.1,
+        "combine_bf16_us": 25.6,
+        "dispatch_bf16_bw_gbs": 9.55,
+        "dispatch_fp8_bw_gbs": 4.65,
+        "combine_bf16_bw_gbs": 10.24
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 52.72,
+        "a2a_bf16_topk_bw_gbs": 4.97,
+        "a2a_fp8_topk_us": 48.1,
+        "a2a_fp8_topk_bw_gbs": 2.73,
+        "a2a_bf16_dedup_us": 48.27,
+        "a2a_bf16_dedup_bw_gbs": 2.38
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 0.81,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 0.87,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.65,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 2.06
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 32,
+      "normal": {
+        "recv_tokens": 117,
+        "layout_us": 59.31,
+        "dispatch_bf16_us": 61.04,
+        "dispatch_fp8_us": 60.71,
+        "combine_bf16_us": 62.41,
+        "dispatch_bf16_bw_gbs": 7.85,
+        "dispatch_fp8_bw_gbs": 4.07,
+        "combine_bf16_bw_gbs": 7.68
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 34.87,
+        "dispatch_fp8_us": 31.89,
+        "combine_bf16_us": 34.22,
+        "dispatch_bf16_bw_gbs": 30.07,
+        "dispatch_fp8_bw_gbs": 16.96,
+        "combine_bf16_bw_gbs": 30.64
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 69.76,
+        "a2a_bf16_topk_bw_gbs": 15.03,
+        "a2a_fp8_topk_us": 74.43,
+        "a2a_fp8_topk_bw_gbs": 7.04,
+        "a2a_bf16_dedup_us": 56.76,
+        "a2a_bf16_dedup_bw_gbs": 8.37
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.23,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.12,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 2.33,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 2.04
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 64,
+      "normal": {
+        "recv_tokens": 229,
+        "layout_us": 59.11,
+        "dispatch_bf16_us": 64.3,
+        "dispatch_fp8_us": 62.79,
+        "combine_bf16_us": 64.88,
+        "dispatch_bf16_bw_gbs": 14.59,
+        "dispatch_fp8_bw_gbs": 7.7,
+        "combine_bf16_bw_gbs": 14.46
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 51.61,
+        "dispatch_fp8_us": 41.79,
+        "combine_bf16_us": 52.16,
+        "dispatch_bf16_bw_gbs": 40.63,
+        "dispatch_fp8_bw_gbs": 25.87,
+        "combine_bf16_bw_gbs": 40.21
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 94.86,
+        "a2a_bf16_topk_bw_gbs": 22.11,
+        "a2a_fp8_topk_us": 69.56,
+        "a2a_fp8_topk_bw_gbs": 15.08,
+        "a2a_bf16_dedup_us": 116.7,
+        "a2a_bf16_dedup_bw_gbs": 8.0
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.11,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.46,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.66,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.82
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 128,
+      "normal": {
+        "recv_tokens": 466,
+        "layout_us": 59.71,
+        "dispatch_bf16_us": 73.94,
+        "dispatch_fp8_us": 69.58,
+        "combine_bf16_us": 72.24,
+        "dispatch_bf16_bw_gbs": 25.81,
+        "dispatch_fp8_bw_gbs": 14.15,
+        "combine_bf16_bw_gbs": 26.42
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 77.6,
+        "dispatch_fp8_us": 57.11,
+        "combine_bf16_us": 84.27,
+        "dispatch_bf16_bw_gbs": 54.05,
+        "dispatch_fp8_bw_gbs": 37.87,
+        "combine_bf16_bw_gbs": 49.77
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 143.38,
+        "a2a_bf16_topk_bw_gbs": 29.25,
+        "a2a_fp8_topk_us": 139.47,
+        "a2a_fp8_topk_bw_gbs": 15.04,
+        "a2a_bf16_dedup_us": 89.82,
+        "a2a_bf16_dedup_bw_gbs": 21.16
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 2.0,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.98,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 2.44,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.7
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 512,
+      "normal": {
+        "recv_tokens": 1886,
+        "layout_us": 60.53,
+        "dispatch_bf16_us": 213.89,
+        "dispatch_fp8_us": 198.34,
+        "combine_bf16_us": 188.85,
+        "dispatch_bf16_bw_gbs": 36.12,
+        "dispatch_fp8_bw_gbs": 20.08,
+        "combine_bf16_bw_gbs": 40.91
+      },
+      "low_latency": {
+        "error": "AssertionError()"
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 278.97,
+        "a2a_bf16_topk_bw_gbs": 60.14,
+        "a2a_fp8_topk_us": 238.62,
+        "a2a_fp8_topk_bw_gbs": 35.15,
+        "a2a_bf16_dedup_us": 215.09,
+        "a2a_bf16_dedup_bw_gbs": 35.88
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.2,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.48
+    },
+    {
+      "hidden": 2048,
+      "num_tokens": 2048,
+      "normal": {
+        "recv_tokens": 7412,
+        "layout_us": 70.18,
+        "dispatch_bf16_us": 577.71,
+        "dispatch_fp8_us": 510.37,
+        "combine_bf16_us": 476.6,
+        "dispatch_bf16_bw_gbs": 52.55,
+        "dispatch_fp8_bw_gbs": 30.67,
+        "combine_bf16_bw_gbs": 63.7
+      },
+      "low_latency": {
+        "error": "AssertionError()"
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 693.88,
+        "a2a_bf16_topk_bw_gbs": 96.72,
+        "a2a_fp8_topk_us": 371.52,
+        "a2a_fp8_topk_bw_gbs": 90.32,
+        "a2a_bf16_dedup_us": 368.97,
+        "a2a_bf16_dedup_bw_gbs": 82.28
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 0.73,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.46
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 1,
+      "normal": {
+        "recv_tokens": 4,
+        "layout_us": 74.82,
+        "dispatch_bf16_us": 130.48,
+        "dispatch_fp8_us": 58.24,
+        "combine_bf16_us": 120.04,
+        "dispatch_bf16_bw_gbs": 0.44,
+        "dispatch_fp8_bw_gbs": 0.51,
+        "combine_bf16_bw_gbs": 0.48
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 27.82,
+        "dispatch_fp8_us": 28.56,
+        "combine_bf16_us": 28.74,
+        "dispatch_bf16_bw_gbs": 4.12,
+        "dispatch_fp8_bw_gbs": 2.07,
+        "combine_bf16_bw_gbs": 3.99
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 48.64,
+        "a2a_bf16_topk_bw_gbs": 2.36,
+        "a2a_fp8_topk_us": 46.2,
+        "a2a_fp8_topk_bw_gbs": 1.24,
+        "a2a_bf16_dedup_us": 69.33,
+        "a2a_bf16_dedup_bw_gbs": 0.83
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 0.79,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 0.41,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.62,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.69
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 8,
+      "normal": {
+        "recv_tokens": 30,
+        "layout_us": 58.65,
+        "dispatch_bf16_us": 68.85,
+        "dispatch_fp8_us": 64.69,
+        "combine_bf16_us": 137.5,
+        "dispatch_bf16_bw_gbs": 6.25,
+        "dispatch_fp8_bw_gbs": 3.43,
+        "combine_bf16_bw_gbs": 3.13
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 35.65,
+        "dispatch_fp8_us": 30.98,
+        "combine_bf16_us": 35.23,
+        "dispatch_bf16_bw_gbs": 25.74,
+        "dispatch_fp8_bw_gbs": 15.27,
+        "combine_bf16_bw_gbs": 26.04
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 67.37,
+        "a2a_bf16_topk_bw_gbs": 13.62,
+        "a2a_fp8_topk_us": 56.81,
+        "a2a_fp8_topk_bw_gbs": 8.08,
+        "a2a_bf16_dedup_us": 54.31,
+        "a2a_bf16_dedup_bw_gbs": 7.39
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 0.88,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 0.49,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.83,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.91
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 32,
+      "normal": {
+        "recv_tokens": 117,
+        "layout_us": 59.14,
+        "dispatch_bf16_us": 74.69,
+        "dispatch_fp8_us": 67.67,
+        "combine_bf16_us": 142.52,
+        "dispatch_bf16_bw_gbs": 22.46,
+        "dispatch_fp8_bw_gbs": 12.78,
+        "combine_bf16_bw_gbs": 11.77
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 63.58,
+        "dispatch_fp8_us": 44.2,
+        "combine_bf16_us": 69.03,
+        "dispatch_bf16_bw_gbs": 57.72,
+        "dispatch_fp8_bw_gbs": 42.82,
+        "combine_bf16_bw_gbs": 53.17
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 132.99,
+        "a2a_bf16_topk_bw_gbs": 27.6,
+        "a2a_fp8_topk_us": 88.23,
+        "a2a_fp8_topk_bw_gbs": 20.8,
+        "a2a_bf16_dedup_us": 84.8,
+        "a2a_bf16_dedup_bw_gbs": 19.61
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.3,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 0.93,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 2.0,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.93
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 64,
+      "normal": {
+        "recv_tokens": 229,
+        "layout_us": 59.35,
+        "dispatch_bf16_us": 119.4,
+        "dispatch_fp8_us": 73.49,
+        "combine_bf16_us": 156.37,
+        "dispatch_bf16_bw_gbs": 27.5,
+        "dispatch_fp8_bw_gbs": 23.03,
+        "combine_bf16_bw_gbs": 20.99
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 108.14,
+        "dispatch_fp8_us": 70.27,
+        "combine_bf16_us": 122.37,
+        "dispatch_bf16_bw_gbs": 67.88,
+        "dispatch_fp8_bw_gbs": 53.86,
+        "combine_bf16_bw_gbs": 59.98
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 209.38,
+        "a2a_bf16_topk_bw_gbs": 35.06,
+        "a2a_fp8_topk_us": 133.98,
+        "a2a_fp8_topk_bw_gbs": 27.39,
+        "a2a_bf16_dedup_us": 128.37,
+        "a2a_bf16_dedup_bw_gbs": 25.46
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.82,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.34,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.91,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.71
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 128,
+      "normal": {
+        "recv_tokens": 466,
+        "layout_us": 59.0,
+        "dispatch_bf16_us": 168.65,
+        "dispatch_fp8_us": 134.43,
+        "combine_bf16_us": 188.66,
+        "dispatch_bf16_bw_gbs": 39.61,
+        "dispatch_fp8_bw_gbs": 25.62,
+        "combine_bf16_bw_gbs": 35.41
+      },
+      "low_latency": {
+        "correctness_diff": 0.0,
+        "pass": true,
+        "dispatch_bf16_us": 182.58,
+        "dispatch_fp8_us": 108.98,
+        "combine_bf16_us": 222.31,
+        "dispatch_bf16_bw_gbs": 80.4,
+        "dispatch_fp8_bw_gbs": 69.46,
+        "combine_bf16_bw_gbs": 66.03
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 276.58,
+        "a2a_bf16_topk_bw_gbs": 53.08,
+        "a2a_fp8_topk_us": 210.07,
+        "a2a_fp8_topk_bw_gbs": 34.94,
+        "a2a_bf16_dedup_us": 198.7,
+        "a2a_bf16_dedup_bw_gbs": 33.48
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.56,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.47,
+      "speedup_ll_fp8_disp_vs_mccl_fp8_topk": 1.93,
+      "speedup_ll_bf16_comb_vs_mccl_bf16_topk": 1.24
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 512,
+      "normal": {
+        "recv_tokens": 1886,
+        "layout_us": 133.56,
+        "dispatch_bf16_us": 382.3,
+        "dispatch_fp8_us": 260.39,
+        "combine_bf16_us": 404.72,
+        "dispatch_bf16_bw_gbs": 70.72,
+        "dispatch_fp8_bw_gbs": 53.54,
+        "combine_bf16_bw_gbs": 66.81
+      },
+      "low_latency": {
+        "error": "AssertionError()"
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 649.54,
+        "a2a_bf16_topk_bw_gbs": 90.4,
+        "a2a_fp8_topk_us": 351.67,
+        "a2a_fp8_topk_bw_gbs": 83.49,
+        "a2a_bf16_dedup_us": 331.13,
+        "a2a_bf16_dedup_bw_gbs": 81.57
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.35,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.6
+    },
+    {
+      "hidden": 7168,
+      "num_tokens": 2048,
+      "normal": {
+        "recv_tokens": 7412,
+        "layout_us": 69.58,
+        "dispatch_bf16_us": 1168.94,
+        "dispatch_fp8_us": 756.21,
+        "combine_bf16_us": 1198.68,
+        "dispatch_bf16_bw_gbs": 90.9,
+        "dispatch_fp8_bw_gbs": 72.45,
+        "combine_bf16_bw_gbs": 88.65
+      },
+      "low_latency": {
+        "error": "AssertionError()"
+      },
+      "mccl": {
+        "a2a_bf16_topk_us": 2182.35,
+        "a2a_bf16_topk_bw_gbs": 107.63,
+        "a2a_fp8_topk_us": 1128.61,
+        "a2a_fp8_topk_bw_gbs": 104.06,
+        "a2a_bf16_dedup_us": 1052.62,
+        "a2a_bf16_dedup_bw_gbs": 100.95
+      },
+      "speedup_normal_fp8_disp_vs_mccl_fp8_topk": 1.49,
+      "speedup_normal_bf16_comb_vs_mccl_bf16_topk": 1.82
+    }
+  ],
+  "overlap_experiments": {
+    "control_mccl": [
+      {
+        "name": "MCCL_A2A_32MB + Dense_FP8_4K (dg_sms=56, prio=-1)",
+        "comm_alone_us": 377.55,
+        "comp_alone_us": 652.93,
+        "serial_us": 1030.47,
+        "ideal_us": 652.93,
+        "concurrent_us": 1395.12,
+        "overlap_eff_pct": -96.58,
+        "speedup_vs_serial": 0.739,
+        "positive_overlap": false
+      },
+      {
+        "name": "MCCL_A2A_32MB + MoE_Grouped_FP8 (dg_sms=56, prio=-1)",
+        "comm_alone_us": 375.53,
+        "comp_alone_us": 374.32,
+        "serial_us": 749.86,
+        "ideal_us": 375.53,
+        "concurrent_us": 1031.23,
+        "overlap_eff_pct": -75.17,
+        "speedup_vs_serial": 0.727,
+        "positive_overlap": false
+      },
+      {
+        "name": "MCCL_A2A_32MB + MoE_Grouped_FP8 (dg_sms=40, prio=-1)",
+        "comm_alone_us": 373.92,
+        "comp_alone_us": 367.05,
+        "serial_us": 740.96,
+        "ideal_us": 373.92,
+        "concurrent_us": 998.25,
+        "overlap_eff_pct": -70.1,
+        "speedup_vs_serial": 0.742,
+        "positive_overlap": false
+      },
+      {
+        "name": "MCCL_A2A_32MB + Triton_Persistent_GEMM(40SM, prio=-1)",
+        "comm_alone_us": 371.57,
+        "comp_alone_us": 573.53,
+        "serial_us": 945.11,
+        "ideal_us": 573.53,
+        "concurrent_us": 776.81,
+        "overlap_eff_pct": 45.29,
+        "speedup_vs_serial": 1.217,
+        "positive_overlap": true
+      }
+    ],
+    "mt_deepep_normal_mode": [
+      {
+        "name": "Normal_DispFP8(ep= 4SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 2636.87,
+        "comp_alone_us": 372.21,
+        "serial_us": 3009.08,
+        "ideal_us": 2636.87,
+        "concurrent_us": 3238.58,
+        "overlap_eff_pct": -61.66,
+        "speedup_vs_serial": 0.929,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep= 4SM) + MoE_Grouped_FP8(dg=52SM)",
+        "comm_alone_us": 2631.05,
+        "comp_alone_us": 353.32,
+        "serial_us": 2984.37,
+        "ideal_us": 2631.05,
+        "concurrent_us": 3251.14,
+        "overlap_eff_pct": -75.5,
+        "speedup_vs_serial": 0.918,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep= 4SM) + Triton_GEMM(52SM)",
+        "comm_alone_us": 2631.4,
+        "comp_alone_us": 444.08,
+        "serial_us": 3075.48,
+        "ideal_us": 2631.4,
+        "concurrent_us": 2742.02,
+        "overlap_eff_pct": 75.09,
+        "speedup_vs_serial": 1.122,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 4SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 2673.06,
+        "comp_alone_us": 685.88,
+        "serial_us": 3358.94,
+        "ideal_us": 2673.06,
+        "concurrent_us": 3279.85,
+        "overlap_eff_pct": 11.53,
+        "speedup_vs_serial": 1.024,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 4SM) + Dense_FP8_4K(dg=52SM)",
+        "comm_alone_us": 2686.6,
+        "comp_alone_us": 656.52,
+        "serial_us": 3343.11,
+        "ideal_us": 2686.6,
+        "concurrent_us": 3243.31,
+        "overlap_eff_pct": 15.2,
+        "speedup_vs_serial": 1.031,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 4SM) + Triton_GEMM(52SM)",
+        "comm_alone_us": 2680.89,
+        "comp_alone_us": 443.71,
+        "serial_us": 3124.59,
+        "ideal_us": 2680.89,
+        "concurrent_us": 2760.87,
+        "overlap_eff_pct": 81.97,
+        "speedup_vs_serial": 1.132,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_DispFP8(ep= 8SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 1742.96,
+        "comp_alone_us": 369.38,
+        "serial_us": 2112.34,
+        "ideal_us": 1742.96,
+        "concurrent_us": 2394.18,
+        "overlap_eff_pct": -76.3,
+        "speedup_vs_serial": 0.882,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep= 8SM) + MoE_Grouped_FP8(dg=48SM)",
+        "comm_alone_us": 1725.82,
+        "comp_alone_us": 363.87,
+        "serial_us": 2089.69,
+        "ideal_us": 1725.82,
+        "concurrent_us": 2380.0,
+        "overlap_eff_pct": -79.78,
+        "speedup_vs_serial": 0.878,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep= 8SM) + Triton_GEMM(48SM)",
+        "comm_alone_us": 1756.68,
+        "comp_alone_us": 487.03,
+        "serial_us": 2243.71,
+        "ideal_us": 1756.68,
+        "concurrent_us": 1872.76,
+        "overlap_eff_pct": 76.17,
+        "speedup_vs_serial": 1.198,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 8SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 1609.86,
+        "comp_alone_us": 662.69,
+        "serial_us": 2272.55,
+        "ideal_us": 1609.86,
+        "concurrent_us": 2269.75,
+        "overlap_eff_pct": 0.42,
+        "speedup_vs_serial": 1.001,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 8SM) + Dense_FP8_4K(dg=48SM)",
+        "comm_alone_us": 1591.54,
+        "comp_alone_us": 660.18,
+        "serial_us": 2251.72,
+        "ideal_us": 1591.54,
+        "concurrent_us": 2247.23,
+        "overlap_eff_pct": 0.68,
+        "speedup_vs_serial": 1.002,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep= 8SM) + Triton_GEMM(48SM)",
+        "comm_alone_us": 1600.65,
+        "comp_alone_us": 486.55,
+        "serial_us": 2087.2,
+        "ideal_us": 1600.65,
+        "concurrent_us": 1709.2,
+        "overlap_eff_pct": 77.69,
+        "speedup_vs_serial": 1.221,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_DispFP8(ep=16SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 945.18,
+        "comp_alone_us": 362.03,
+        "serial_us": 1307.2,
+        "ideal_us": 945.18,
+        "concurrent_us": 1558.63,
+        "overlap_eff_pct": -69.45,
+        "speedup_vs_serial": 0.839,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=16SM) + MoE_Grouped_FP8(dg=40SM)",
+        "comm_alone_us": 944.68,
+        "comp_alone_us": 368.2,
+        "serial_us": 1312.87,
+        "ideal_us": 944.68,
+        "concurrent_us": 1508.12,
+        "overlap_eff_pct": -53.03,
+        "speedup_vs_serial": 0.871,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=16SM) + Triton_GEMM(40SM)",
+        "comm_alone_us": 939.38,
+        "comp_alone_us": 572.39,
+        "serial_us": 1511.77,
+        "ideal_us": 939.38,
+        "concurrent_us": 1260.62,
+        "overlap_eff_pct": 43.88,
+        "speedup_vs_serial": 1.199,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep=16SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 921.02,
+        "comp_alone_us": 653.78,
+        "serial_us": 1574.8,
+        "ideal_us": 921.02,
+        "concurrent_us": 1577.09,
+        "overlap_eff_pct": -0.35,
+        "speedup_vs_serial": 0.999,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=16SM) + Dense_FP8_4K(dg=40SM)",
+        "comm_alone_us": 927.07,
+        "comp_alone_us": 664.17,
+        "serial_us": 1591.24,
+        "ideal_us": 927.07,
+        "concurrent_us": 1590.75,
+        "overlap_eff_pct": 0.07,
+        "speedup_vs_serial": 1.0,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep=16SM) + Triton_GEMM(40SM)",
+        "comm_alone_us": 921.85,
+        "comp_alone_us": 573.7,
+        "serial_us": 1495.55,
+        "ideal_us": 921.85,
+        "concurrent_us": 993.96,
+        "overlap_eff_pct": 87.43,
+        "speedup_vs_serial": 1.505,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_DispFP8(ep=24SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 689.08,
+        "comp_alone_us": 360.42,
+        "serial_us": 1049.5,
+        "ideal_us": 689.08,
+        "concurrent_us": 1263.06,
+        "overlap_eff_pct": -59.26,
+        "speedup_vs_serial": 0.831,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=24SM) + MoE_Grouped_FP8(dg=32SM)",
+        "comm_alone_us": 684.19,
+        "comp_alone_us": 368.02,
+        "serial_us": 1052.21,
+        "ideal_us": 684.19,
+        "concurrent_us": 1275.23,
+        "overlap_eff_pct": -60.6,
+        "speedup_vs_serial": 0.825,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=24SM) + Triton_GEMM(32SM)",
+        "comm_alone_us": 681.1,
+        "comp_alone_us": 701.34,
+        "serial_us": 1382.44,
+        "ideal_us": 701.34,
+        "concurrent_us": 1282.52,
+        "overlap_eff_pct": 14.67,
+        "speedup_vs_serial": 1.078,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep=24SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 786.14,
+        "comp_alone_us": 679.89,
+        "serial_us": 1466.02,
+        "ideal_us": 786.14,
+        "concurrent_us": 1480.31,
+        "overlap_eff_pct": -2.1,
+        "speedup_vs_serial": 0.99,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=24SM) + Dense_FP8_4K(dg=32SM)",
+        "comm_alone_us": 798.51,
+        "comp_alone_us": 651.48,
+        "serial_us": 1449.99,
+        "ideal_us": 798.51,
+        "concurrent_us": 1459.9,
+        "overlap_eff_pct": -1.52,
+        "speedup_vs_serial": 0.993,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=24SM) + Triton_GEMM(32SM)",
+        "comm_alone_us": 791.7,
+        "comp_alone_us": 701.49,
+        "serial_us": 1493.19,
+        "ideal_us": 791.7,
+        "concurrent_us": 1105.32,
+        "overlap_eff_pct": 55.29,
+        "speedup_vs_serial": 1.351,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_DispFP8(ep=32SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 546.12,
+        "comp_alone_us": 364.29,
+        "serial_us": 910.41,
+        "ideal_us": 546.12,
+        "concurrent_us": 1151.91,
+        "overlap_eff_pct": -66.29,
+        "speedup_vs_serial": 0.79,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=32SM) + MoE_Grouped_FP8(dg=24SM)",
+        "comm_alone_us": 550.59,
+        "comp_alone_us": 361.87,
+        "serial_us": 912.45,
+        "ideal_us": 550.59,
+        "concurrent_us": 1129.21,
+        "overlap_eff_pct": -59.9,
+        "speedup_vs_serial": 0.808,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=32SM) + Triton_GEMM(24SM)",
+        "comm_alone_us": 549.98,
+        "comp_alone_us": 953.34,
+        "serial_us": 1503.32,
+        "ideal_us": 953.34,
+        "concurrent_us": 1484.78,
+        "overlap_eff_pct": 3.37,
+        "speedup_vs_serial": 1.012,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep=32SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 721.34,
+        "comp_alone_us": 653.92,
+        "serial_us": 1375.26,
+        "ideal_us": 721.34,
+        "concurrent_us": 1423.6,
+        "overlap_eff_pct": -7.39,
+        "speedup_vs_serial": 0.966,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=32SM) + Dense_FP8_4K(dg=24SM)",
+        "comm_alone_us": 737.0,
+        "comp_alone_us": 671.34,
+        "serial_us": 1408.33,
+        "ideal_us": 737.0,
+        "concurrent_us": 1394.8,
+        "overlap_eff_pct": 2.02,
+        "speedup_vs_serial": 1.01,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_CombBF16(ep=32SM) + Triton_GEMM(24SM)",
+        "comm_alone_us": 728.79,
+        "comp_alone_us": 953.2,
+        "serial_us": 1681.99,
+        "ideal_us": 953.2,
+        "concurrent_us": 1329.6,
+        "overlap_eff_pct": 48.35,
+        "speedup_vs_serial": 1.265,
+        "positive_overlap": true
+      },
+      {
+        "name": "Normal_DispFP8(ep=48SM) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 442.84,
+        "comp_alone_us": 360.63,
+        "serial_us": 803.46,
+        "ideal_us": 442.84,
+        "concurrent_us": 1031.31,
+        "overlap_eff_pct": -63.18,
+        "speedup_vs_serial": 0.779,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=48SM) + MoE_Grouped_FP8(dg= 8SM)",
+        "comm_alone_us": 442.28,
+        "comp_alone_us": 369.13,
+        "serial_us": 811.4,
+        "ideal_us": 442.28,
+        "concurrent_us": 1039.0,
+        "overlap_eff_pct": -61.66,
+        "speedup_vs_serial": 0.781,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_DispFP8(ep=48SM) + Triton_GEMM( 8SM)",
+        "comm_alone_us": 442.89,
+        "comp_alone_us": 2728.35,
+        "serial_us": 3171.24,
+        "ideal_us": 2728.35,
+        "concurrent_us": 3306.96,
+        "overlap_eff_pct": -30.64,
+        "speedup_vs_serial": 0.959,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=48SM) + Dense_FP8_4K(dg=56SM)",
+        "comm_alone_us": 698.41,
+        "comp_alone_us": 655.69,
+        "serial_us": 1354.11,
+        "ideal_us": 698.41,
+        "concurrent_us": 1371.86,
+        "overlap_eff_pct": -2.71,
+        "speedup_vs_serial": 0.987,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=48SM) + Dense_FP8_4K(dg= 8SM)",
+        "comm_alone_us": 690.43,
+        "comp_alone_us": 654.9,
+        "serial_us": 1345.33,
+        "ideal_us": 690.43,
+        "concurrent_us": 1354.69,
+        "overlap_eff_pct": -1.43,
+        "speedup_vs_serial": 0.993,
+        "positive_overlap": false
+      },
+      {
+        "name": "Normal_CombBF16(ep=48SM) + Triton_GEMM( 8SM)",
+        "comm_alone_us": 692.02,
+        "comp_alone_us": 2743.1,
+        "serial_us": 3435.12,
+        "ideal_us": 2743.1,
+        "concurrent_us": 3209.19,
+        "overlap_eff_pct": 32.65,
+        "speedup_vs_serial": 1.07,
+        "positive_overlap": true
+      }
+    ],
+    "mt_deepep_low_latency_2stream": [
+      {
+        "name": "LL_DispFP8(ll=56SM,p=-1) + Dense_FP8_1K(dg=56SM)",
+        "comm_alone_us": 110.15,
+        "comp_alone_us": 153.38,
+        "serial_us": 263.53,
+        "ideal_us": 153.38,
+        "concurrent_us": 386.86,
+        "overlap_eff_pct": -111.96,
+        "speedup_vs_serial": 0.681,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_CombBF16(ll=56SM,p=-1) + MoE_Grouped_FP8(dg=56SM)",
+        "comm_alone_us": 213.15,
+        "comp_alone_us": 384.2,
+        "serial_us": 597.35,
+        "ideal_us": 384.2,
+        "concurrent_us": 954.72,
+        "overlap_eff_pct": -167.66,
+        "speedup_vs_serial": 0.626,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=16SM,p=-1) + Triton_GEMM(32SM)",
+        "comm_alone_us": 155.73,
+        "comp_alone_us": 702.07,
+        "serial_us": 857.8,
+        "ideal_us": 702.07,
+        "concurrent_us": 1088.75,
+        "overlap_eff_pct": -148.3,
+        "speedup_vs_serial": 0.788,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=16SM,p=-1) + Dense_FP8_1K(dg=56SM)",
+        "comm_alone_us": 155.98,
+        "comp_alone_us": 152.07,
+        "serial_us": 308.05,
+        "ideal_us": 155.98,
+        "concurrent_us": 407.05,
+        "overlap_eff_pct": -65.11,
+        "speedup_vs_serial": 0.757,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=24SM,p=-1) + Triton_GEMM(24SM)",
+        "comm_alone_us": 133.42,
+        "comp_alone_us": 956.63,
+        "serial_us": 1090.04,
+        "ideal_us": 956.63,
+        "concurrent_us": 1331.96,
+        "overlap_eff_pct": -181.33,
+        "speedup_vs_serial": 0.818,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=24SM,p=-1) + Dense_FP8_1K(dg=56SM)",
+        "comm_alone_us": 135.34,
+        "comp_alone_us": 152.37,
+        "serial_us": 287.71,
+        "ideal_us": 152.37,
+        "concurrent_us": 391.8,
+        "overlap_eff_pct": -76.91,
+        "speedup_vs_serial": 0.734,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=28SM,p=-1) + Triton_GEMM(24SM)",
+        "comm_alone_us": 124.63,
+        "comp_alone_us": 952.03,
+        "serial_us": 1076.66,
+        "ideal_us": 952.03,
+        "concurrent_us": 1482.31,
+        "overlap_eff_pct": -325.49,
+        "speedup_vs_serial": 0.726,
+        "positive_overlap": false
+      },
+      {
+        "name": "LL_DispFP8(ll=28SM,p=-1) + Dense_FP8_1K(dg=56SM)",
+        "comm_alone_us": 126.88,
+        "comp_alone_us": 155.93,
+        "serial_us": 282.81,
+        "ideal_us": 155.93,
+        "concurrent_us": 366.03,
+        "overlap_eff_pct": -65.6,
+        "speedup_vs_serial": 0.773,
+        "positive_overlap": false
+      }
+    ],
+    "mt_deepep_low_latency_dualpipe_hook": [
+      {
+        "name": "DualPipe_Hook: LL_DispFP8(send)->Dense_FP8_1K->hook(recv)",
+        "comm_alone_us": 141.1,
+        "comp_alone_us": 162.3,
+        "serial_us": 303.4,
+        "ideal_us": 162.3,
+        "concurrent_us": 282.46,
+        "overlap_eff_pct": 14.84,
+        "speedup_vs_serial": 1.074,
+        "positive_overlap": true
+      },
+      {
+        "name": "DualPipe_Hook: LL_DispFP8(send)->MoE_Grouped_FP8->hook(recv)",
+        "comm_alone_us": 111.67,
+        "comp_alone_us": 369.68,
+        "serial_us": 481.35,
+        "ideal_us": 369.68,
+        "concurrent_us": 522.04,
+        "overlap_eff_pct": -36.43,
+        "speedup_vs_serial": 0.922,
+        "positive_overlap": false
+      },
+      {
+        "name": "DualPipe_Hook: LL_CombBF16(send)->MoE_Grouped_FP8->hook(recv)",
+        "comm_alone_us": 211.75,
+        "comp_alone_us": 371.46,
+        "serial_us": 583.21,
+        "ideal_us": 371.46,
+        "concurrent_us": 621.26,
+        "overlap_eff_pct": -17.97,
+        "speedup_vs_serial": 0.939,
+        "positive_overlap": false
+      },
+      {
+        "name": "DualPipe_Hook: LL_CombBF16(send)->Triton_40SM->hook(recv)",
+        "comm_alone_us": 205.65,
+        "comp_alone_us": 574.66,
+        "serial_us": 780.31,
+        "ideal_us": 574.66,
+        "concurrent_us": 796.46,
+        "overlap_eff_pct": -7.86,
+        "speedup_vs_serial": 0.98,
+        "positive_overlap": false
+      }
+    ]
+  },
+  "key_findings": {
+    "breaks_negative_overlap_curse": true,
+    "peak_overlap_efficiency_pct": 87.4,
+    "peak_overlap_config": "Normal_CombBF16(ep=16SM) + Triton_Persistent_GEMM(40SM): serial=1495.5us -> conc=994.0us (1.50x speedup, +87.4% eff; vs MCCL +45.3% on same GEMM)",
+    "peak_normal_disp_overlap_pct": 76.2,
+    "peak_normal_disp_config": "Normal_DispFP8(ep=8SM) + Triton_Persistent_GEMM(48SM): serial=2243.7us -> conc=1872.8us (1.20x speedup, +76.2% eff)",
+    "deep_gemm_dense_4k_swing": "MCCL A2A + Dense_FP8_4K = -96.6% (0.74x) vs MT-DeepEP Normal_CombBF16(4SM) + Dense_FP8_4K(52SM) = +15.2% (1.03x) \u2014 +111.8pp improvement",
+    "dualpipe_hook_overlap": "DualPipe_Hook LL_DispFP8(send)->Dense_FP8_1K->hook(recv) = +14.8% (1.07x) hiding inter-rank MTLink write-drain skew",
+    "root_cause_deep_gemm_limitation": "deep_gemm.set_num_sms(N) (wrapping mate.set_num_mps) does NOT actually reduce launched grid size on S5000 (MoE_Grouped_FP8 runs in 364us at 56SMs and 369us at 8SMs), so deep_gemm floods all 56 MPs and starves cross-GPU spin-wait barriers. When compute truly respects SM budgeting (<= 56 - ep_sms MPs, proven via Triton persistent GEMM), S5000 delivers +75% to +87.4% true concurrent overlap with MT-DeepEP Normal Mode.",
+    "low_latency_2stream_limitation": "MT-DeepEP Low-Latency kernels use 1024-thread blocks with intra-GPU grid_barrier + cross-GPU spin-wait; 2-stream concurrency with 56SM GEMM deadlocks on async_finish=True or degrades (-65%..-168%). Use Low-Latency for standalone ultra-low decode latency (1.7-2.4x faster than MCCL) or DualPipe hook (+14.8%), and Normal Mode + SM-capped GEMM for high-efficiency prefill/chunked overlap (+75%..+87.4%)."
+  }
+}

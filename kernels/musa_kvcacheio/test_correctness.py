@@ -1,0 +1,285 @@
+"""Bit-exact correctness (torch.equal) and 48-layer async race-condition test suite."""
+
+import sys
+from pathlib import Path
+import numpy as np
+import torch
+import torch_musa
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import musa_kvcacheio as kvio
+
+
+def make_kv_pair(num_blocks, block_size, n_kv_heads, head_dim, device, fill_random=True):
+    shape = (num_blocks, block_size, n_kv_heads, head_dim)
+    if device == "cpu":
+        k = kvio.alloc_pinned_tensor(shape, dtype=torch.bfloat16)
+        v = kvio.alloc_pinned_tensor(shape, dtype=torch.bfloat16)
+    else:
+        k = torch.empty(shape, dtype=torch.bfloat16, device=device)
+        v = torch.empty(shape, dtype=torch.bfloat16, device=device)
+    if fill_random:
+        # Use uint16 view for deterministic arbitrary bit patterns (including NaNs/subnormals edge-free)
+        k_u16 = k.view(torch.uint16)
+        v_u16 = v.view(torch.uint16)
+        gen = torch.Generator().manual_seed(12345 if device == "cpu" else 54321)
+        k_u16.copy_(torch.randint(0, 32600, shape, dtype=torch.int32, generator=gen).to(torch.uint16))
+        v_u16.copy_(torch.randint(0, 32600, shape, dtype=torch.int32, generator=gen).to(torch.uint16))
+    else:
+        k.zero_()
+        v.zero_()
+    return k, v
+
+
+def test_mode_a_and_b():
+    print("=== Test 1: Mode A (Coalesced) & Mode B (Staged) H2D/D2H Bit-Exactness ===")
+    torch.musa.set_device(0)
+    rng = np.random.default_rng(42)
+
+    pool_blocks = 1024
+    xfer_blocks = 512   # 32K tokens @ block_size=64
+    block_size, n_kv_heads, head_dim = 64, 4, 128  # Qwen3-30B-A3B TP1
+
+    h_k_src, h_v_src = make_kv_pair(pool_blocks, block_size, n_kv_heads, head_dim, "cpu", True)
+    g_k, g_v = make_kv_pair(pool_blocks, block_size, n_kv_heads, head_dim, "musa:0", False)
+    h_k_out, h_v_out = make_kv_pair(pool_blocks, block_size, n_kv_heads, head_dim, "cpu", False)
+
+    dma_stream = torch.musa.Stream()
+
+    scenarios = {
+        "contiguous": (
+            np.arange(100, 100 + xfer_blocks, dtype=np.int64),
+            np.arange(200, 200 + xfer_blocks, dtype=np.int64),
+        ),
+        "shuffled_contiguous": None,
+        "host_contig_gpu_scattered": (
+            np.arange(50, 50 + xfer_blocks, dtype=np.int64),
+            rng.permutation(pool_blocks)[:xfer_blocks].astype(np.int64),
+        ),
+        "both_100pct_random_scattered": (
+            rng.permutation(pool_blocks)[:xfer_blocks].astype(np.int64),
+            rng.permutation(pool_blocks)[:xfer_blocks].astype(np.int64),
+        ),
+    }
+    perm = rng.permutation(xfer_blocks)
+    scenarios["shuffled_contiguous"] = (
+        scenarios["contiguous"][0][perm],
+        scenarios["contiguous"][1][perm],
+    )
+
+    # Also test tiny staging pool (forces multi-chunk streaming!)
+    tiny_pool = kvio.StagingPool(device=0, gpu_staging_bytes=16 * 1024 * 1024, host_staging_bytes=16 * 1024 * 1024)
+
+    for sname, (h_ids, g_ids) in scenarios.items():
+        # --- Mode A ---
+        g_k.zero_(); g_v.zero_(); h_k_out.zero_(); h_v_out.zero_()
+        n_runs_h2d = kvio.transfer_kv_pages_coalesced(
+            [h_k_src, h_v_src], [g_k, g_v], h_ids, g_ids, stream=dma_stream, return_num_runs=True
+        )
+        dma_stream.synchronize()
+        ref_k = h_k_src[h_ids]
+        ref_v = h_v_src[h_ids]
+        assert torch.equal(g_k[g_ids].cpu(), ref_k), f"Mode A H2D K mismatch on {sname}"
+        assert torch.equal(g_v[g_ids].cpu(), ref_v), f"Mode A H2D V mismatch on {sname}"
+
+        n_runs_d2h = kvio.transfer_kv_pages_coalesced(
+            [g_k, g_v], [h_k_out, h_v_out], g_ids, h_ids, stream=dma_stream, return_num_runs=True
+        )
+        dma_stream.synchronize()
+        assert torch.equal(h_k_out[h_ids], ref_k), f"Mode A D2H K mismatch on {sname}"
+        assert torch.equal(h_v_out[h_ids], ref_v), f"Mode A D2H V mismatch on {sname}"
+        print(f"  [PASS] Mode A ({sname:28s}): H2D & D2H torch.equal=True (runs={n_runs_h2d})")
+
+        # --- Mode B (normal staging pool & tiny chunked staging pool) ---
+        for pool_name, pool in [("default_pool", None), ("chunked_16MB", tiny_pool)]:
+            g_k.zero_(); g_v.zero_(); h_k_out.zero_(); h_v_out.zero_()
+            kvio.transfer_kv_pages_staged(
+                [h_k_src, h_v_src], [g_k, g_v], h_ids, g_ids,
+                staging_pool=pool, stream=dma_stream,
+            )
+            dma_stream.synchronize()
+            assert torch.equal(g_k[g_ids].cpu(), ref_k), f"Mode B ({pool_name}) H2D K mismatch on {sname}"
+            assert torch.equal(g_v[g_ids].cpu(), ref_v), f"Mode B ({pool_name}) H2D V mismatch on {sname}"
+
+            kvio.transfer_kv_pages_staged(
+                [g_k, g_v], [h_k_out, h_v_out], g_ids, h_ids,
+                staging_pool=pool, stream=dma_stream,
+            )
+            dma_stream.synchronize()
+            assert torch.equal(h_k_out[h_ids], ref_k), f"Mode B ({pool_name}) D2H K mismatch on {sname}"
+            assert torch.equal(h_v_out[h_ids], ref_v), f"Mode B ({pool_name}) D2H V mismatch on {sname}"
+        print(f"  [PASS] Mode B ({sname:28s}): H2D & D2H (full + chunked) torch.equal=True")
+
+
+def test_strided_and_adapters():
+    print("=== Test 2: Non-Contiguous Strided Layout, SGLang Wrappers & vLLM V1 Adapter ===")
+    torch.musa.set_device(0)
+    rng = np.random.default_rng(7)
+    num_blocks = 256
+    xfer = 128
+    page_bytes = 32768
+    stride_bytes = 36864  # Padded block stride > page_bytes (like vLLM packed layouts)
+
+    # Create strided int8 tensors (num_blocks, page_bytes) with stride(0) = stride_bytes
+    raw_h = kvio.alloc_pinned_tensor((num_blocks, stride_bytes), dtype=torch.int8)
+    raw_h.copy_(torch.randint(-128, 127, (num_blocks, stride_bytes), dtype=torch.int8))
+    h_view = raw_h[:, :page_bytes]
+
+    raw_g = torch.zeros((num_blocks, stride_bytes), dtype=torch.int8, device="musa:0")
+    g_view = raw_g[:, :page_bytes]
+    raw_h_back = kvio.alloc_pinned_tensor((num_blocks, stride_bytes), dtype=torch.int8)
+    raw_h_back.zero_()
+    h_back = raw_h_back[:, :page_bytes]
+
+    h_ids = rng.permutation(num_blocks)[:xfer].astype(np.int64)
+    g_ids = rng.permutation(num_blocks)[:xfer].astype(np.int64)
+
+    # vLLM V1 adapter H2D + D2H
+    h2d_handler = kvio.MusaKVOffloadingHandler([g_view], [h_view], gpu_to_cpu=False, mode="staged")
+    d2h_handler = kvio.MusaKVOffloadingHandler([g_view], [h_back], gpu_to_cpu=True, mode="staged")
+
+    h2d_handler.transfer_async(1, h_ids, g_ids)
+    h2d_handler.wait([1])
+    torch.musa.synchronize()
+    fin = h2d_handler.get_finished()
+    assert len(fin) == 1 and fin[0]["success"]
+    assert torch.equal(g_view[g_ids].cpu(), h_view[h_ids]), "vLLM adapter strided H2D mismatch!"
+
+    d2h_handler.transfer_async(2, g_ids, h_ids)
+    d2h_handler.wait([2])
+    torch.musa.synchronize()
+    fin2 = d2h_handler.get_finished()
+    assert len(fin2) == 1 and fin2[0]["success"]
+    assert torch.equal(h_back[h_ids], h_view[h_ids]), "vLLM adapter strided D2H mismatch!"
+    print("  [PASS] Strided vLLM V1 MusaKVOffloadingHandler H2D & D2H torch.equal=True")
+
+    # SGLang transfer_kv_per_layer & transfer_kv_all_layer
+    h_k, h_v = make_kv_pair(128, 64, 1, 128, "cpu", True)
+    g_k, g_v = make_kv_pair(128, 64, 1, 128, "musa:0", False)
+    idx_s = rng.permutation(128)[:64].astype(np.int64)
+    idx_d = rng.permutation(128)[:64].astype(np.int64)
+    kvio.transfer_kv_per_layer(h_k, g_k, h_v, g_v, idx_s, idx_d, io_backend="auto")
+    torch.musa.synchronize()
+    assert torch.equal(g_k[idx_d].cpu(), h_k[idx_s]) and torch.equal(g_v[idx_d].cpu(), h_v[idx_s])
+
+    h_layers = [kvio.alloc_pinned_tensor((64, 64, 1, 128), torch.bfloat16) for _ in range(4)]
+    g_layers = [torch.zeros((64, 64, 1, 128), dtype=torch.bfloat16, device="musa:0") for _ in range(4)]
+    for i, hl in enumerate(h_layers):
+        hl.fill_(float(i + 1.5))
+    kvio.transfer_kv_all_layer(h_layers, g_layers, np.arange(64), rng.permutation(64), io_backend="staged")
+    torch.musa.synchronize()
+    for i in range(4):
+        assert torch.all(g_layers[i] == float(i + 1.5))
+    print("  [PASS] SGLang transfer_kv_per_layer & transfer_kv_all_layer torch.equal=True")
+
+
+def test_mode_c_48layer_race_free():
+    print("=== Test 3: Mode C 48-Layer Async Prefetch & Offload Race-Condition Stress Test ===")
+    torch.musa.set_device(0)
+    num_layers = 48
+    num_blocks = 256    # 16K tokens @ block_size=64
+    block_size, n_kv_heads, head_dim = 64, 1, 128  # Qwen3-30B-A3B TP8 per rank (8MB/layer -> 384MB total)
+
+    # Create 48 layers with unique deterministic bit patterns per layer (impossible to pass if any race occurs!)
+    host_layers = []
+    expected_sums = []
+    for L in range(num_layers):
+        t = kvio.alloc_pinned_tensor((2, num_blocks, block_size, n_kv_heads, head_dim), dtype=torch.bfloat16)
+        # Distinct values for K (L + 0.25) and V (-(L + 0.5)), plus unique marker at first & last block
+        t[0].fill_(float((L + 1) * 0.125))
+        t[1].fill_(float(-(L + 1) * 0.25))
+        t[0, 0, 0, 0, 0] = float(L + 100)
+        t[1, -1, -1, -1, -1] = float(-(L + 200))
+        host_layers.append(t)
+        expected_sums.append((t[0].view(torch.uint16).to(torch.int64).sum().item(), t[1].view(torch.uint16).to(torch.int64).sum().item()))
+
+    prefetcher = kvio.AsyncLayerwiseKVPrefetcher(
+        num_layers=num_layers,
+        num_blocks_per_req=num_blocks,
+        block_size=block_size,
+        num_kv_heads=n_kv_heads,
+        head_dim=head_dim,
+        dtype=torch.bfloat16,
+        device=0,
+    )
+
+    # Dummy compute workload (real BF16 GEMM) + exact checksum verification on GPU
+    a = torch.randn(512, 2048, dtype=torch.bfloat16, device="musa:0")
+    b = torch.randn(2048, 2048, dtype=torch.bfloat16, device="musa:0")
+    c = torch.empty(512, 2048, dtype=torch.bfloat16, device="musa:0")
+
+    # 3A: Direct-to-Staging (Zero-VRAM-Overhead) 5 back-to-back iterations
+    for it in range(5):
+        got_k_sums = [None] * num_layers
+        got_v_sums = [None] * num_layers
+        got_markers = [None] * num_layers
+
+        def layer_fn(L, k_buf, v_buf):
+            torch.mm(a, b, out=c)
+            got_k_sums[L] = k_buf.view(torch.uint16).to(torch.int64).sum()
+            got_v_sums[L] = v_buf.view(torch.uint16).to(torch.int64).sum()
+            got_markers[L] = (k_buf[0, 0, 0, 0].clone(), v_buf[-1, -1, -1, -1].clone())
+
+        prefetcher.run_prefetch_pipeline(host_layers, layer_fn, overlap=True)
+        torch.musa.synchronize()
+
+        for L in range(num_layers):
+            ks, vs = got_k_sums[L].item(), got_v_sums[L].item()
+            ek, ev = expected_sums[L]
+            mk, mv = got_markers[L][0].item(), got_markers[L][1].item()
+            assert ks == ek and vs == ev, f"Iter {it} Layer {L} sum mismatch: ({ks},{vs}) vs ({ek},{ev})"
+            assert mk == float(L + 100) and mv == float(-(L + 200)), f"Iter {it} Layer {L} marker race!"
+    print("  [PASS] 48-layer Direct-Staging Async Prefetch x 5 iters (240 handshakes): ZERO races, 100% exact!")
+
+    # 3B: Scattered Paged-Cache Hydration (48 layers -> scattered GPU pages)
+    rng = np.random.default_rng(99)
+    pool_blocks = 384
+    dst_page_ids_h = rng.permutation(pool_blocks)[:num_blocks].astype(np.int64)
+    dst_page_ids_d = torch.from_numpy(dst_page_ids_h).to("musa:0")
+    gpu_paged = [
+        (
+            torch.zeros((pool_blocks, block_size, n_kv_heads, head_dim), dtype=torch.bfloat16, device="musa:0"),
+            torch.zeros((pool_blocks, block_size, n_kv_heads, head_dim), dtype=torch.bfloat16, device="musa:0"),
+        )
+        for _ in range(num_layers)
+    ]
+
+    def paged_layer_fn(L, k_paged, v_paged):
+        torch.mm(a, b, out=c)
+
+    prefetcher.run_prefetch_pipeline(
+        host_layers, paged_layer_fn,
+        gpu_paged_kv_layers=gpu_paged,
+        dst_page_ids_h=dst_page_ids_h,
+        dst_page_ids_d=dst_page_ids_d,
+        overlap=True,
+    )
+    torch.musa.synchronize()
+    for L in range(num_layers):
+        k_got = gpu_paged[L][0][dst_page_ids_h].cpu()
+        v_got = gpu_paged[L][1][dst_page_ids_h].cpu()
+        assert torch.equal(k_got, host_layers[L][0]), f"48-layer scattered H2D K mismatch at layer {L}"
+        assert torch.equal(v_got, host_layers[L][1]), f"48-layer scattered H2D V mismatch at layer {L}"
+    print("  [PASS] 48-layer Scattered Paged-Cache Async Prefetch: ALL 48 layers torch.equal=True!")
+
+    # 3C: 48-layer Async D2H Offload (scattered GPU -> Pinned Host RAM)
+    host_offload_dst = [
+        torch.zeros_like(host_layers[L], pin_memory=True) for L in range(num_layers)
+    ]
+    prefetcher.run_offload_pipeline(
+        gpu_paged, host_offload_dst, paged_layer_fn,
+        src_page_ids_h=dst_page_ids_h,
+        src_page_ids_d=dst_page_ids_d,
+        overlap=True,
+    )
+    torch.musa.synchronize()
+    for L in range(num_layers):
+        assert torch.equal(host_offload_dst[L], host_layers[L]), f"48-layer scattered D2H offload mismatch at layer {L}"
+    print("  [PASS] 48-layer Scattered Async D2H Offload: ALL 48 layers torch.equal=True!")
+
+
+if __name__ == "__main__":
+    test_mode_a_and_b()
+    test_strided_and_adapters()
+    test_mode_c_48layer_race_free()
+    print("\nALL CORRECTNESS & RACE-FREEDOM TESTS PASSED 100%!")
