@@ -1,4 +1,6 @@
-# S5000-Infer-Opt: Dissecting & Deep-Optimizing Moore Threads MTT S5000 for Production LLM Inference
+# s5000-infra: Dissecting & Optimizing Moore Threads MTT S5000 for Production LLM Inference
+
+> **Blog write-up (EN / 中文 / Brief):** [ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000](https://ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000)
 
 An open-source hardware characterization suite, custom MUSA `mp_31` kernel library, PCIe Gen5 async KV cache DMA engine, MUSA 5.2.0 `MT-DeepEP` bring-up, and production `vLLM-MUSA` optimization toolkit for **Moore Threads MTT S5000 (`PH100` / 4th-gen MUSA "PingHu" `mp_31`)** — inspired by DeepSeek `DeepInfer` hardware-first systems engineering.
 
@@ -44,7 +46,7 @@ Four hand-tuned MUSA C++ (`mcc --offload-arch=mp_31` + `tvm_ffi`) kernels direct
 - **`fused_add_rmsnorm_fp8_group_quant`**: Single-pass register-resident Add+RMSNorm+1×128 FP8 quant (+ optional dual BF16 router output): **1.50×–1.81×** vs `vllm_musa` JIT norm+quant (**1.75×–4.02×** vs `_C`, `1,403.6 GB/s`).
 - **`fused_topk_renorm_align`**: Ballot-Argmax (`__ballot_sync`/`__ffs`) half-warp Top-K + Renorm + single-CTA `moe_align_block_size` (`E=128, K=8`, EP8 `expert_map`): **1.62×–1.84×** Graph (**3.52×–5.12×** Eager); standalone Top-K beats `vllm_musa` `topk_gating.mu` by **1.12×–1.18×**.
 - **Combined 48L MoE Glue Projection**: **2.00×** at `BS=8` (`-1.79 ms/step`), **2.72×** at `BS=32` (`-2.99 ms/step`), **4.81×** at `BS=128` (`-7.29 ms/step`).
-- **Zero-Touch vLLM Integration**: Activate in all TP/EP workers via `S5000_OPT_ENABLE=1 PYTHONPATH=/workspace/s5000-infer-opt/s5000_opt/hook:...` → verified **+4.3% to +13.4%** real E2E speedup on 8×S5000!
+- **Zero-Touch vLLM Integration**: Activate in all TP/EP workers via `S5000_OPT_ENABLE=1 PYTHONPATH=$(pwd)/s5000_opt/hook:...` → verified **+4.3% to +13.4%** real E2E speedup on 8×S5000!
 
 ### 2. Track 2: `musa_kvcacheio` — Async Hierarchical KV Cache DMA Engine (`kernels/musa_kvcacheio/`)
 Pure `extern "C"` ABI MUSA C++ library (immune to PyTorch C++ ABI drift) exploiting S5000's **`+89.4%` PCIe Gen5 DMA + Compute overlap** and `1.0 TiB` Host RAM:
@@ -73,7 +75,7 @@ Rebuilt `MooreThreads/MT-DeepEP` (`ca030a0`) cleanly from source against MUSA 5.
 
 ```bash
 export LD_LIBRARY_PATH=/usr/local/musa/lib:/usr/local/mtshmem/lib:/usr/local/openmpi/lib:$LD_LIBRARY_PATH
-export PYTHONPATH=/workspace/s5000-infer-opt/s5000_opt/hook:/workspace/s5000-infer-opt:/workspace/s5000-infer-opt/third_party/MT-DeepEP:$PYTHONPATH
+export PYTHONPATH=$(pwd)/s5000_opt/hook:$(pwd):$(pwd)/third_party/MT-DeepEP:$PYTHONPATH
 
 # 0. One-click full Phase 1 verification & summary table
 bash scripts/verify_phase1.sh
