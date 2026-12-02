@@ -1,0 +1,157 @@
+{
+  "world_size": 8,
+  "all_reduce": [
+    {
+      "bytes": 16384,
+      "ms": 0.1146,
+      "algbw_gbs": 0.14,
+      "busbw_gbs": 0.25
+    },
+    {
+      "bytes": 65536,
+      "ms": 0.1188,
+      "algbw_gbs": 0.55,
+      "busbw_gbs": 0.97
+    },
+    {
+      "bytes": 262144,
+      "ms": 0.179,
+      "algbw_gbs": 1.46,
+      "busbw_gbs": 2.56
+    },
+    {
+      "bytes": 1048576,
+      "ms": 0.1855,
+      "algbw_gbs": 5.65,
+      "busbw_gbs": 9.89
+    },
+    {
+      "bytes": 4194304,
+      "ms": 0.235,
+      "algbw_gbs": 17.85,
+      "busbw_gbs": 31.24
+    },
+    {
+      "bytes": 16777216,
+      "ms": 0.3673,
+      "algbw_gbs": 45.68,
+      "busbw_gbs": 79.93
+    },
+    {
+      "bytes": 67108864,
+      "ms": 0.7492,
+      "algbw_gbs": 89.57,
+      "busbw_gbs": 156.75
+    },
+    {
+      "bytes": 268435456,
+      "ms": 2.3419,
+      "algbw_gbs": 114.62,
+      "busbw_gbs": 200.59
+    }
+  ],
+  "all_to_all": [
+    {
+      "bytes": 16384,
+      "ms": 0.0536,
+      "uni_gbs": 0.27,
+      "bi_gbs": 0.53
+    },
+    {
+      "bytes": 65536,
+      "ms": 0.0545,
+      "uni_gbs": 1.05,
+      "bi_gbs": 2.1
+    },
+    {
+      "bytes": 262144,
+      "ms": 0.0574,
+      "uni_gbs": 4.0,
+      "bi_gbs": 7.99
+    },
+    {
+      "bytes": 1048576,
+      "ms": 0.0721,
+      "uni_gbs": 12.73,
+      "bi_gbs": 25.45
+    },
+    {
+      "bytes": 4194304,
+      "ms": 0.1081,
+      "uni_gbs": 33.94,
+      "bi_gbs": 67.87
+    },
+    {
+      "bytes": 16777216,
+      "ms": 0.2827,
+      "uni_gbs": 51.93,
+      "bi_gbs": 103.87
+    },
+    {
+      "bytes": 67108864,
+      "ms": 0.4912,
+      "uni_gbs": 119.53,
+      "bi_gbs": 239.07
+    },
+    {
+      "bytes": 268435456,
+      "ms": 1.4629,
+      "uni_gbs": 160.56,
+      "bi_gbs": 321.11
+    }
+  ],
+  "all_gather": [
+    {
+      "bytes": 1048576,
+      "ms": 0.115,
+      "busbw_gbs": 7.98
+    },
+    {
+      "bytes": 4194304,
+      "ms": 0.14,
+      "busbw_gbs": 26.21
+    },
+    {
+      "bytes": 16777216,
+      "ms": 0.1947,
+      "busbw_gbs": 75.4
+    },
+    {
+      "bytes": 67108864,
+      "ms": 0.3796,
+      "busbw_gbs": 154.69
+    },
+    {
+      "bytes": 268435456,
+      "ms": 1.1686,
+      "busbw_gbs": 201.0
+    }
+  ],
+  "reduce_scatter": [
+    {
+      "bytes": 1048576,
+      "ms": 0.1166,
+      "busbw_gbs": 7.87
+    },
+    {
+      "bytes": 4194304,
+      "ms": 0.1438,
+      "busbw_gbs": 25.52
+    },
+    {
+      "bytes": 16777216,
+      "ms": 0.2069,
+      "busbw_gbs": 70.96
+    },
+    {
+      "bytes": 67108864,
+      "ms": 0.3941,
+      "busbw_gbs": 149.01
+    },
+    {
+      "bytes": 268435456,
+      "ms": 1.1505,
+      "busbw_gbs": 204.16
+    }
+  ]
+}

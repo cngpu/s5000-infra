@@ -1,0 +1,326 @@
+{
+  "sm_check_deep": [
+    {
+      "num_sms": 56,
+      "tflops": 653.15,
+      "ms": 0.6444
+    },
+    {
+      "num_sms": 48,
+      "tflops": 629.27,
+      "ms": 0.6689
+    },
+    {
+      "num_sms": 40,
+      "tflops": 609.32,
+      "ms": 0.6908
+    },
+    {
+      "num_sms": 32,
+      "tflops": 597.59,
+      "ms": 0.7043
+    },
+    {
+      "num_sms": 24,
+      "tflops": 586.99,
+      "ms": 0.7171
+    },
+    {
+      "num_sms": 16,
+      "tflops": 581.19,
+      "ms": 0.7242
+    },
+    {
+      "num_sms": 8,
+      "tflops": 573.13,
+      "ms": 0.7344
+    },
+    {
+      "num_sms": 4,
+      "tflops": 572.42,
+      "ms": 0.7353
+    }
+  ],
+  "overlap_cases": [
+    {
+      "name": "MoE_FP8_Grouped(0.36ms) + A2A_16MB(0.28ms)",
+      "t_comp": 0.3763,
+      "t_comm": 0.2884,
+      "t_seq": 0.6647,
+      "sweeps": [
+        {
+          "prio": "hi_prio",
+          "num_sms": 56,
+          "t_ov": 0.9762,
+          "speedup": 0.681,
+          "overlap_eff_pct": -108.0
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 52,
+          "t_ov": 0.9514,
+          "speedup": 0.699,
+          "overlap_eff_pct": -99.4
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 48,
+          "t_ov": 0.9518,
+          "speedup": 0.698,
+          "overlap_eff_pct": -99.6
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 44,
+          "t_ov": 0.9433,
+          "speedup": 0.705,
+          "overlap_eff_pct": -96.6
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 40,
+          "t_ov": 0.961,
+          "speedup": 0.692,
+          "overlap_eff_pct": -102.8
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 32,
+          "t_ov": 0.955,
+          "speedup": 0.696,
+          "overlap_eff_pct": -100.7
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 56,
+          "t_ov": 0.9536,
+          "speedup": 0.697,
+          "overlap_eff_pct": -100.2
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 52,
+          "t_ov": 0.9462,
+          "speedup": 0.702,
+          "overlap_eff_pct": -97.6
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 48,
+          "t_ov": 0.9518,
+          "speedup": 0.698,
+          "overlap_eff_pct": -99.6
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 44,
+          "t_ov": 0.963,
+          "speedup": 0.69,
+          "overlap_eff_pct": -103.4
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 40,
+          "t_ov": 0.9396,
+          "speedup": 0.707,
+          "overlap_eff_pct": -95.3
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 32,
+          "t_ov": 0.9417,
+          "speedup": 0.706,
+          "overlap_eff_pct": -96.0
+        }
+      ]
+    },
+    {
+      "name": "Dense_FP8_4K(0.65ms) + A2A_64MB(0.49ms)",
+      "t_comp": 0.6582,
+      "t_comm": 0.4175,
+      "t_seq": 1.0758,
+      "sweeps": [
+        {
+          "prio": "hi_prio",
+          "num_sms": 56,
+          "t_ov": 1.5538,
+          "speedup": 0.692,
+          "overlap_eff_pct": -114.5
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 52,
+          "t_ov": 1.5034,
+          "speedup": 0.716,
+          "overlap_eff_pct": -102.4
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 48,
+          "t_ov": 1.5483,
+          "speedup": 0.695,
+          "overlap_eff_pct": -113.2
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 44,
+          "t_ov": 1.5355,
+          "speedup": 0.701,
+          "overlap_eff_pct": -110.1
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 40,
+          "t_ov": 1.5421,
+          "speedup": 0.698,
+          "overlap_eff_pct": -111.7
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 32,
+          "t_ov": 1.4946,
+          "speedup": 0.72,
+          "overlap_eff_pct": -100.3
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 56,
+          "t_ov": 1.5135,
+          "speedup": 0.711,
+          "overlap_eff_pct": -104.8
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 52,
+          "t_ov": 1.5556,
+          "speedup": 0.692,
+          "overlap_eff_pct": -114.9
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 48,
+          "t_ov": 1.5374,
+          "speedup": 0.7,
+          "overlap_eff_pct": -110.6
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 44,
+          "t_ov": 1.5127,
+          "speedup": 0.711,
+          "overlap_eff_pct": -104.6
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 40,
+          "t_ov": 1.5291,
+          "speedup": 0.704,
+          "overlap_eff_pct": -108.6
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 32,
+          "t_ov": 1.4631,
+          "speedup": 0.735,
+          "overlap_eff_pct": -92.8
+        }
+      ]
+    },
+    {
+      "name": "MoE_FP8_Grouped(0.36ms) + AllReduce_16MB(0.37ms)",
+      "t_comp": 0.3666,
+      "t_comm": 0.3576,
+      "t_seq": 0.7242,
+      "sweeps": [
+        {
+          "prio": "hi_prio",
+          "num_sms": 56,
+          "t_ov": 1.0583,
+          "speedup": 0.684,
+          "overlap_eff_pct": -93.4
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 52,
+          "t_ov": 0.9977,
+          "speedup": 0.726,
+          "overlap_eff_pct": -76.5
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 48,
+          "t_ov": 1.0477,
+          "speedup": 0.691,
+          "overlap_eff_pct": -90.5
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 44,
+          "t_ov": 1.0613,
+          "speedup": 0.682,
+          "overlap_eff_pct": -94.3
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 40,
+          "t_ov": 1.0068,
+          "speedup": 0.719,
+          "overlap_eff_pct": -79.0
+        },
+        {
+          "prio": "hi_prio",
+          "num_sms": 32,
+          "t_ov": 1.0359,
+          "speedup": 0.699,
+          "overlap_eff_pct": -87.2
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 56,
+          "t_ov": 1.0296,
+          "speedup": 0.703,
+          "overlap_eff_pct": -85.4
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 52,
+          "t_ov": 1.0425,
+          "speedup": 0.695,
+          "overlap_eff_pct": -89.0
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 48,
+          "t_ov": 1.0307,
+          "speedup": 0.703,
+          "overlap_eff_pct": -85.7
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 44,
+          "t_ov": 1.0442,
+          "speedup": 0.694,
+          "overlap_eff_pct": -89.5
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 40,
+          "t_ov": 1.057,
+          "speedup": 0.685,
+          "overlap_eff_pct": -93.1
+        },
+        {
+          "prio": "def_prio",
+          "num_sms": 32,
+          "t_ov": 1.0419,
+          "speedup": 0.695,
+          "overlap_eff_pct": -88.8
+        }
+      ]
+    }
+  ],
+  "graph_overlap": {
+    "success": true,
+    "t_graph_ov_ms": 0.7782
+  }
+}

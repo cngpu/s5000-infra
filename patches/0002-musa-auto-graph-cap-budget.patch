@@ -1,0 +1,32 @@
+--- a/vllm_musa/platform.py
++++ b/vllm_musa/platform.py
+@@ -480,6 +480,31 @@ class MusaPlatform(Platform):
+                         _comp.cudagraph_capture_sizes,
+                         _block,
+                     )
++
++        # Prevent torchada live graph-exec cap (~1900) thrashing on deep models
++        # (>= 37 layers) when users rely on default 51 piecewise capture sizes.
++        _comp_cfg = getattr(vllm_config, "compilation_config", None)
++        _model_cfg = getattr(vllm_config, "model_config", None)
++        if (
++            _comp_cfg is not None
++            and _model_cfg is not None
++            and not getattr(_comp_cfg, "cudagraph_capture_sizes", None)
++        ):
++            import os as _gc_os
++            if _gc_os.environ.get("VLLM_MUSA_AUTO_GRAPH_BUDGET", "1") != "0":
++                from vllm.config import CUDAGraphMode as _CGM
++                _hf_cfg = getattr(_model_cfg, "hf_config", None)
++                _nlayers = int(getattr(_hf_cfg, "num_hidden_layers", 32) or 32)
++                _safe_cap = int(_gc_os.environ.get("VLLM_MUSA_GRAPH_CAP", "1750"))
++                _ladder = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 256, 512]
++                if _nlayers * 51 + 51 > _safe_cap:
++                    _comp_cfg.cudagraph_mode = _CGM.FULL_DECODE_ONLY
++                    _comp_cfg.cudagraph_capture_sizes = _ladder
++                    _comp_cfg.max_cudagraph_capture_size = _ladder[-1]
++                    logger.info(
++                        "MUSA auto graph-cap budget active (layers=%d, cap=%d): "
++                        "mode=FULL_DECODE_ONLY, capture_sizes=%s",
++                        _nlayers, _safe_cap, _ladder,
++                    )

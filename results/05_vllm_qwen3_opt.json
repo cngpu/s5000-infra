@@ -1,0 +1,51 @@
+{
+  "init_s": 129.0,
+  "capture_sizes": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    48,
+    64,
+    96,
+    128,
+    256,
+    512
+  ],
+  "benchmarks": [
+    {
+      "bs": 1,
+      "in_toks": 481,
+      "out_toks": 64,
+      "total_s": 1.5819,
+      "out_tps": 40.46,
+      "approx_step_ms": 24.72
+    },
+    {
+      "bs": 8,
+      "in_toks": 3848,
+      "out_toks": 512,
+      "total_s": 1.9846,
+      "out_tps": 257.98,
+      "approx_step_ms": 31.01
+    },
+    {
+      "bs": 32,
+      "in_toks": 15392,
+      "out_toks": 2048,
+      "total_s": 1.7253,
+      "out_tps": 1187.04,
+      "approx_step_ms": 26.96
+    },
+    {
+      "bs": 64,
+      "in_toks": 30784,
+      "out_toks": 4096,
+      "total_s": 2.0033,
+      "out_tps": 2044.6,
+      "approx_step_ms": 31.3
+    }
+  ]
+}

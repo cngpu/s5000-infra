@@ -1,0 +1,107 @@
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self MUSA   Self MUSA %    MUSA total  MUSA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+void (anonymous namespace)::custom_all_reduce_2shot<...         0.00%       0.000us         0.00%       0.000us       0.000us     289.329ms        55.89%     289.329ms     745.692us           388  
+                       vllm::musa_jit_custom_all_reduce         1.21%       5.266ms         2.61%      11.394ms      58.734us     274.046ms        52.93%     274.046ms       1.413ms           194  
+             execute_context_32(1056)_generation_32(32)         0.00%       0.000us         0.00%       0.000us       0.000us     196.999ms        38.05%     196.999ms     196.999ms             1  
+                execute_context_20(660)_generation_1(1)         0.00%       0.000us         0.00%       0.000us       0.000us     166.670ms        32.19%     166.670ms     166.670ms             1  
+                 execute_context_0(0)_generation_64(64)         0.00%       0.000us         0.00%       0.000us       0.000us      61.984ms        11.97%      61.984ms      20.661ms             3  
+              execute_context_11(363)_generation_21(21)         0.00%       0.000us         0.00%       0.000us       0.000us      43.401ms         8.38%      43.401ms      43.401ms             1  
+                 execute_context_0(0)_generation_63(63)         0.00%       0.000us         0.00%       0.000us       0.000us      39.691ms         7.67%      39.691ms      19.846ms             2  
+                                      vllm::moe_forward        26.51%     115.686ms        36.74%     160.365ms       1.670ms      33.350ms         6.44%      38.273ms     398.673us            96  
+                  execute_context_1(33)_generation_0(0)         0.00%       0.000us         0.00%       0.000us       0.000us      32.774ms         6.33%      32.774ms      32.774ms             1  
+void (anonymous namespace)::custom_all_reduce_2shot<...         0.00%       0.000us         0.00%       0.000us       0.000us      32.625ms         6.30%      32.625ms      42.043us           776  
+e4m3e4m3bf16bf16ssgemm_gm3_nt_tce_256_128x256B128_ep...         0.00%       0.000us         0.00%       0.000us       0.000us      29.349ms         5.67%      29.349ms     101.908us           288  
+void vllm::silu_and_mul_per_block_quant_kernel<c10::...         0.00%       0.000us         0.00%       0.000us       0.000us      23.247ms         4.49%      23.247ms      53.812us           432  
+                 execute_context_0(0)_generation_43(43)         0.00%       0.000us         0.00%       0.000us       0.000us      20.310ms         3.92%      20.310ms      20.310ms             1  
+                 execute_context_0(0)_generation_32(32)         0.00%       0.000us         0.00%       0.000us       0.000us      18.884ms         3.65%      18.884ms      18.884ms             1  
+                   execute_context_0(0)_generation_1(1)         0.00%       0.000us         0.00%       0.000us       0.000us      18.820ms         3.64%      18.820ms      18.820ms             1  
+                                       fused_moe_kernel         0.00%       0.000us         0.00%       0.000us       0.000us      18.045ms         3.49%      18.045ms      20.886us           864  
+                                    FlashAttnVarlenFunc        11.17%      48.732ms        13.47%      58.805ms     306.277us      12.182ms         2.35%      12.182ms      63.451us           192  
+void mutlass::device_kernel<mate::attention::fmha::F...         0.00%       0.000us         0.00%       0.000us       0.000us       8.203ms         1.58%       8.203ms      42.724us           192  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_128_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us       8.199ms         1.58%       8.199ms      12.201us           672  
+void (anonymous namespace)::per_token_group_quant_8b...         0.00%       0.000us         0.00%       0.000us       0.000us       7.156ms         1.38%       7.156ms       4.141us          1728  
+void mutlass::device_kernel<mate::attention::fmha::F...         0.00%       0.000us         0.00%       0.000us       0.000us       7.023ms         1.36%       7.023ms      29.261us           240  
+           _silu_mul_per_token_group_quant_fp8_colmajor         0.00%       0.000us         0.00%       0.000us       0.000us       6.694ms         1.29%       6.694ms      46.485us           144  
+void topk_softmax_no_bias_renorm_halfwarp_kernel_fix...         0.00%       0.000us         0.00%       0.000us       0.000us       6.030ms         1.16%       6.030ms      10.469us           576  
+                  triton_red_fused_fused_add_rms_norm_1         0.00%       0.000us         0.00%       0.000us       0.000us       5.644ms         1.09%       5.644ms       9.798us           576  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_384_64x16B128...         0.00%       0.000us         0.00%       0.000us       0.000us       4.933ms         0.95%       4.933ms      11.419us           432  
+      triton_red_fused_fused_add_rms_norm_moe_forward_0         0.00%       0.000us         0.00%       0.000us       0.000us       4.627ms         0.89%       4.627ms       8.033us           576  
+                               _fwd_kernel_ep_scatter_2         0.00%       0.000us         0.00%       0.000us       0.000us       4.488ms         0.87%       4.488ms      31.170us           144  
+                                     triton_poi_fused_3         0.00%       0.000us         0.00%       0.000us       0.000us       4.471ms         0.86%       4.471ms       7.761us           576  
+void vllm::moe::moe_align_block_size_kernel<int, 102...         0.00%       0.000us         0.00%       0.000us       0.000us       4.379ms         0.85%       4.379ms      10.136us           432  
+void vllm_musa::reshape_and_cache_flash_nhd_kernel<_...         0.00%       0.000us         0.00%       0.000us       0.000us       4.258ms         0.82%       4.258ms       7.392us           576  
+void musa::dnn::reduce_abc::ReduceABCKernel<__mt_bfl...         0.00%       0.000us         0.00%       0.000us       0.000us       4.078ms         0.79%       4.078ms       9.439us           432  
+void mutlass::device_kernel<mate::attention::fmha::F...         0.00%       0.000us         0.00%       0.000us       0.000us       3.915ms         0.76%       3.915ms      16.313us           240  
+                             vllm::musa_deepgemm_fp8_op         6.48%      28.291ms         9.88%      43.108ms     224.522us       3.881ms         0.75%       4.967ms      25.871us           192  
+void musa::dnn::unary::kernel_unary<__mt_bfloat16, m...         0.00%       0.000us         0.00%       0.000us       0.000us       3.490ms         0.67%       3.490ms       3.635us           960  
+void mutlass::device_kernel<mate::attention::fmha::F...         0.00%       0.000us         0.00%       0.000us       0.000us       3.123ms         0.60%       3.123ms      21.688us           144  
+                                     triton_red_fused_2         0.00%       0.000us         0.00%       0.000us       0.000us       2.598ms         0.50%       2.598ms       4.510us           576  
+                                               aten::mm         1.53%       6.687ms         2.18%       9.522ms      88.170us       2.419ms         0.47%       2.419ms      22.394us           108  
+                               _count_expert_num_tokens         0.00%       0.000us         0.00%       0.000us       0.000us       2.260ms         0.44%       2.260ms      15.697us           144  
+                        Memcpy1 DtoD (Device -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us       2.146ms         0.41%       2.146ms       5.364us           400  
+                  triton_red_fused_fused_add_rms_norm_1         0.41%       1.774ms         0.52%       2.290ms      23.857us       2.062ms         0.40%       2.062ms      21.475us            96  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_128_128x128B1...         0.00%       0.000us         0.00%       0.000us       0.000us       2.060ms         0.40%       2.060ms      21.457us            96  
+void at::native::(anonymous namespace)::IndexElement...         0.00%       0.000us         0.00%       0.000us       0.000us       2.053ms         0.40%       2.053ms       4.602us           446  
+                                       aten::_copy_from         1.61%       7.033ms         2.50%      10.908ms      29.884us       1.795ms         0.35%       1.795ms       4.918us           365  
+void mutlass::device_kernel<mate::attention::fmha::F...         0.00%       0.000us         0.00%       0.000us       0.000us       1.779ms         0.34%       1.779ms      18.530us            96  
+            _C_musa_ops::per_token_group_quant_8bit_vec         0.23%       1.015ms         1.35%       5.901ms      20.491us       1.768ms         0.34%       1.768ms       6.139us           288  
+                                  _fwd_kernel_ep_gather         0.00%       0.000us         0.00%       0.000us       0.000us       1.571ms         0.30%       1.571ms      10.908us           144  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_256_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us       1.549ms         0.30%       1.549ms      10.758us           144  
+void vllm::moe::count_and_sort_expert_tokens_kernel<...         0.00%       0.000us         0.00%       0.000us       0.000us       1.538ms         0.30%       1.538ms       3.560us           432  
+void musa::dnn::unary::kernel_unary<int, musa::dnn::...         0.00%       0.000us         0.00%       0.000us       0.000us       1.480ms         0.29%       1.480ms       3.297us           449  
+          _C_musa_ops::musa_reshape_and_cache_flash_nhd         0.31%       1.339ms         0.64%       2.791ms      14.536us       1.460ms         0.28%       1.460ms       7.604us           192  
+      triton_red_fused_fused_add_rms_norm_moe_forward_0         0.38%       1.677ms         0.51%       2.214ms      23.061us       1.412ms         0.27%       1.412ms      14.712us            96  
+void mate::attention::fmha::get_metadata_kernel<2, t...         0.00%       0.000us         0.00%       0.000us       0.000us       1.400ms         0.27%       1.400ms     466.628us             3  
+void (anonymous namespace)::cross_device_all_gather_...         0.00%       0.000us         0.00%       0.000us       0.000us       1.194ms         0.23%       1.194ms      99.523us            12  
+                                vllm::musa_topk_softmax         0.52%       2.254ms         0.73%       3.176ms      33.088us       1.120ms         0.22%       1.120ms      11.670us            96  
+void musa::dnn::(anonymous namespace)::CopyGeneralOu...         0.00%       0.000us         0.00%       0.000us       0.000us       1.105ms         0.21%       1.105ms       7.675us           144  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_256_256x128B1...         0.00%       0.000us         0.00%       0.000us       0.000us     928.202us         0.18%     928.202us      19.338us            48  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_256_256x128B1...         0.00%       0.000us         0.00%       0.000us       0.000us     902.324us         0.17%     902.324us      18.798us            48  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_512_256x256B1...         0.00%       0.000us         0.00%       0.000us       0.000us     892.841us         0.17%     892.841us      18.601us            48  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_128_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us     887.160us         0.17%     887.160us      18.483us            48  
+void (anonymous namespace)::cross_device_all_gather_...         0.00%       0.000us         0.00%       0.000us       0.000us     859.082us         0.17%     859.082us      71.590us            12  
+                                     triton_poi_fused_3         0.53%       2.333ms         0.66%       2.896ms      30.171us     806.360us         0.16%     806.360us       8.400us            96  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_256_64x32B128...         0.00%       0.000us         0.00%       0.000us       0.000us     702.881us         0.14%     702.881us      14.643us            48  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_128_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us     695.321us         0.13%     695.321us      14.486us            48  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_256_64x32B128...         0.00%       0.000us         0.00%       0.000us       0.000us     617.681us         0.12%     617.681us      12.868us            48  
+void musa::dnn::(anonymous namespace)::KernelFill<in...         0.00%       0.000us         0.00%       0.000us       0.000us     606.000us         0.12%     606.000us       3.189us           190  
+void (anonymous namespace)::cross_device_all_gather_...         0.00%       0.000us         0.00%       0.000us       0.000us     538.880us         0.10%     538.880us      44.907us            12  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_128_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us     503.800us         0.10%     503.800us      71.971us             7  
+                               _fwd_kernel_ep_scatter_1         0.00%       0.000us         0.00%       0.000us       0.000us     496.360us         0.10%     496.360us       3.447us           144  
+                                           aten::argmax         0.10%     421.085us         0.12%     515.383us      34.359us     487.441us         0.09%     487.441us      32.496us            15  
+void musa::dnn::(anonymous namespace)::ReduceIndices...         0.00%       0.000us         0.00%       0.000us       0.000us     487.441us         0.09%     487.441us      40.620us            12  
+musa_asm_e4m3e4m3bf16bf16ssgemm_nt_tce_256_64x64B128...         0.00%       0.000us         0.00%       0.000us       0.000us     459.882us         0.09%     459.882us       9.581us            48  
+                                     triton_red_fused_2         0.27%       1.191ms         0.40%       1.733ms      18.050us     458.041us         0.09%     458.041us       4.771us            96  
+                                            aten::fill_         0.62%       2.688ms         0.85%       3.707ms      20.828us     438.600us         0.08%     438.600us       2.464us           178  
+musa_asm_bf16bf16bf16bf16ssgemm_nt_tce_128_32x128B12...         0.00%       0.000us         0.00%       0.000us       0.000us     324.722us         0.06%     324.722us      64.944us             5  
+void mate::attention::fmha::get_metadata_kernel<3, t...         0.00%       0.000us         0.00%       0.000us       0.000us     283.040us         0.05%     283.040us     283.040us             1  
+void mate::attention::fmha::get_metadata_kernel<1, t...         0.00%       0.000us         0.00%       0.000us       0.000us     274.521us         0.05%     274.521us      91.507us             3  
+                           _compute_slot_mapping_kernel         0.00%       0.000us         0.00%       0.000us       0.000us     232.121us         0.04%     232.121us      19.343us            12  
+                        Memcpy1 HtoD (Pinned -> Device)         0.00%       0.000us         0.00%       0.000us       0.000us     203.040us         0.04%     203.040us       2.160us            94  
+                                            aten::index         0.12%     520.293us         0.21%     923.005us      48.579us     136.760us         0.03%     151.440us       7.971us            19  
+                                              aten::add         0.18%     772.475us         0.21%     906.250us      25.174us     114.920us         0.02%     114.920us       3.192us            36  
+void musa::dnn::unary::kernel_unary<int, musa::dnn::...         0.00%       0.000us         0.00%       0.000us       0.000us     114.200us         0.02%     114.200us       4.079us            28  
+                            triton_red_fused_rms_norm_1         0.00%       0.000us         0.00%       0.000us       0.000us      89.400us         0.02%      89.400us       7.450us            12  
+                                           aten::cumsum         0.09%     373.515us         0.10%     449.135us      37.428us      74.840us         0.01%      74.840us       6.237us            12  
+triton_poi_fused_add_bitwise_and_bitwise_not_bitwise...         0.00%       0.000us         0.00%       0.000us       0.000us      68.600us         0.01%      68.600us       5.717us            12  
+void musa::dnn::binary::kernel_binary<long, musa::dn...         0.00%       0.000us         0.00%       0.000us       0.000us      56.800us         0.01%      56.800us       5.164us            11  
+void musa::dnn::ScanPartSumShflKernel<int, int, int,...         0.00%       0.000us         0.00%       0.000us       0.000us      56.360us         0.01%      56.360us       6.262us             9  
+void musa::dnn::unary::kernel_unary<long, musa::dnn:...         0.00%       0.000us         0.00%       0.000us       0.000us      52.920us         0.01%      52.920us       4.410us            12  
+                        Memcpy1 DtoH (Device -> Pinned)         0.00%       0.000us         0.00%       0.000us       0.000us      49.360us         0.01%      49.360us       2.468us            20  
+void musa::dnn::binary::kernel_binary<int, musa::dnn...         0.00%       0.000us         0.00%       0.000us       0.000us      45.480us         0.01%      45.480us       4.548us            10  
+                                            aten::zero_         0.06%     276.740us         0.09%     376.634us      22.155us      45.120us         0.01%      45.120us       2.654us            17  
+void musa::dnn::unary::kernel_unary<long, musa::dnn:...         0.00%       0.000us         0.00%       0.000us       0.000us      43.200us         0.01%      43.200us       3.600us            12  
+                                         aten::scatter_         0.01%      58.300us         0.02%      77.067us      25.689us      31.720us         0.01%      31.720us      10.573us             3  
+void musa::dnn::(anonymous namespace)::scatter_kerne...         0.00%       0.000us         0.00%       0.000us       0.000us      31.720us         0.01%      31.720us      10.573us             3  
+                                              aten::sub         0.06%     269.778us         0.08%     346.435us      28.870us      31.200us         0.01%      31.200us       2.600us            12  
+void musa::dnn::unary::kernel_unary<int, musa::dnn::...         0.00%       0.000us         0.00%       0.000us       0.000us      31.200us         0.01%      31.200us       3.900us             8  
+void musa::dnn::(anonymous namespace)::KernelFill<lo...         0.00%       0.000us         0.00%       0.000us       0.000us      27.040us         0.01%      27.040us       2.704us            10  
+                                              aten::sum         0.03%     137.564us         0.09%     372.363us      93.091us      24.080us         0.00%      24.080us       6.020us             4  
+                                              aten::max         0.03%     132.845us         0.10%     436.041us     109.010us      22.400us         0.00%      22.400us       5.600us             4  
+void at::native::(anonymous namespace)::IndexVectori...         0.00%       0.000us         0.00%       0.000us       0.000us      22.320us         0.00%      22.320us       7.440us             3  
+                            triton_red_fused_rms_norm_1         0.01%      32.774us         0.01%      43.920us      21.960us      20.640us         0.00%      20.640us      10.320us             2  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 436.439ms
+Self MUSA time total: 517.709ms
+

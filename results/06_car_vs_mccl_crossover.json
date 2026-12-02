@@ -1,0 +1,114 @@
+[
+  {
+    "bytes": 4096,
+    "size": "4 KB",
+    "car_us": 29.66,
+    "mccl_us": 94.39,
+    "winner": "CAR",
+    "speedup": 3.18
+  },
+  {
+    "bytes": 16384,
+    "size": "16 KB",
+    "car_us": 20.92,
+    "mccl_us": 104.3,
+    "winner": "CAR",
+    "speedup": 4.99
+  },
+  {
+    "bytes": 32768,
+    "size": "32 KB",
+    "car_us": 22.14,
+    "mccl_us": 99.24,
+    "winner": "CAR",
+    "speedup": 4.48
+  },
+  {
+    "bytes": 65536,
+    "size": "64 KB",
+    "car_us": 21.83,
+    "mccl_us": 118.75,
+    "winner": "CAR",
+    "speedup": 5.44
+  },
+  {
+    "bytes": 131072,
+    "size": "128 KB",
+    "car_us": 21.33,
+    "mccl_us": 144.0,
+    "winner": "CAR",
+    "speedup": 6.75
+  },
+  {
+    "bytes": 262144,
+    "size": "256 KB",
+    "car_us": 47.01,
+    "mccl_us": 177.19,
+    "winner": "CAR",
+    "speedup": 3.77
+  },
+  {
+    "bytes": 524288,
+    "size": "512 KB",
+    "car_us": 21.61,
+    "mccl_us": 180.2,
+    "winner": "CAR",
+    "speedup": 8.34
+  },
+  {
+    "bytes": 1048576,
+    "size": "1 MB",
+    "car_us": 24.69,
+    "mccl_us": 186.22,
+    "winner": "CAR",
+    "speedup": 7.54
+  },
+  {
+    "bytes": 2097152,
+    "size": "2 MB",
+    "car_us": 31.68,
+    "mccl_us": 193.51,
+    "winner": "CAR",
+    "speedup": 6.11
+  },
+  {
+    "bytes": 4194304,
+    "size": "4 MB",
+    "car_us": 49.12,
+    "mccl_us": 244.61,
+    "winner": "CAR",
+    "speedup": 4.98
+  },
+  {
+    "bytes": 8388608,
+    "size": "8 MB",
+    "car_us": 90.09,
+    "mccl_us": 282.37,
+    "winner": "CAR",
+    "speedup": 3.13
+  },
+  {
+    "bytes": 16777216,
+    "size": "16 MB",
+    "car_us": 172.92,
+    "mccl_us": 357.11,
+    "winner": "CAR",
+    "speedup": 2.07
+  },
+  {
+    "bytes": 33554432,
+    "size": "32 MB",
+    "car_us": 360.29,
+    "mccl_us": 490.91,
+    "winner": "CAR",
+    "speedup": 1.36
+  },
+  {
+    "bytes": 67108864,
+    "size": "64 MB",
+    "car_us": 732.96,
+    "mccl_us": 745.57,
+    "winner": "CAR",
+    "speedup": 1.02
+  }
+]

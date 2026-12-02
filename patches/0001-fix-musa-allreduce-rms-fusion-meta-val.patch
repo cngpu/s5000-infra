@@ -1,0 +1,60 @@
+diff --git a/vllm_musa/_inductor/musa_allreduce_rms_fusion.py b/vllm_musa/_inductor/musa_allreduce_rms_fusion.py
+index 97c2d60..aebce49 100644
+--- a/vllm_musa/_inductor/musa_allreduce_rms_fusion.py
++++ b/vllm_musa/_inductor/musa_allreduce_rms_fusion.py
+@@ -677,6 +677,31 @@ class MusaAllReduceRMSNormFusionPass(VllmPatternMatcherPass):
+                         )
+                         fused_raw = None
+ 
++                # Propagate FX fake-tensor metadata ("val") so downstream passes
++                # (e.g., VllmIRLoweringPass) do not crash with KeyError: "val".
++                fa_meta_val = fused_add.meta.get("val")
++                rms_val = next(
++                    (u.meta.get("val") for u, idx in output_indices.items() if idx == 0 and "val" in u.meta),
++                    fa_meta_val[0] if isinstance(fa_meta_val, (tuple, list)) and len(fa_meta_val) > 0 else None,
++                )
++                res_val = next(
++                    (u.meta.get("val") for u, idx in output_indices.items() if idx == 1 and "val" in u.meta),
++                    fa_meta_val[1] if isinstance(fa_meta_val, (tuple, list)) and len(fa_meta_val) > 1 else None,
++                )
++                raw_val = car.meta.get("val")
++                if rms_val is not None:
++                    fused_rms.meta["val"] = rms_val
++                if res_val is not None:
++                    fused_residual.meta["val"] = res_val
++                if fused_raw is not None and raw_val is not None:
++                    fused_raw.meta["val"] = raw_val
++                if use_raw:
++                    if rms_val is not None and res_val is not None and raw_val is not None:
++                        fused.meta["val"] = (rms_val, res_val, raw_val)
++                else:
++                    if rms_val is not None and res_val is not None:
++                        fused.meta["val"] = (rms_val, res_val)
++
+                 for user, index in output_indices.items():
+                     replacement = fused_rms if index == 0 else fused_residual
+                     user.replace_all_uses_with(replacement)
+@@ -759,6 +784,23 @@ class MusaAllReduceRMSNormFusionPass(VllmPatternMatcherPass):
+                         )
+                         fused_raw = None
+ 
++                # Propagate FX fake-tensor metadata ("val") for add -> rms_norm rewrite
++                rms_val = rms.meta.get("val")
++                res_val = add.meta.get("val")
++                raw_val = car.meta.get("val")
++                if rms_val is not None:
++                    fused_rms.meta["val"] = rms_val
++                if res_val is not None:
++                    fused_residual.meta["val"] = res_val
++                if fused_raw is not None and raw_val is not None:
++                    fused_raw.meta["val"] = raw_val
++                if use_raw:
++                    if rms_val is not None and res_val is not None and raw_val is not None:
++                        fused.meta["val"] = (rms_val, res_val, raw_val)
++                else:
++                    if rms_val is not None and res_val is not None:
++                        fused.meta["val"] = (rms_val, res_val)
++
+                 rms.replace_all_uses_with(fused_rms)
+                 for user in list(add.users):
+                     if user is not rms:

@@ -1,0 +1,79 @@
+import json
+import torch, torch_musa
+import torch.distributed as dist
+from vllm_musa.distributed.device_communicators.musa_jit_custom_all_reduce import MusaJitCustomAllreduce
+
+def bench_dist(fn, warmup=10, iters=50):
+    for _ in range(warmup):
+        fn()
+    torch.musa.synchronize()
+    dist.barrier()
+    s = torch.musa.Event(enable_timing=True)
+    e = torch.musa.Event(enable_timing=True)
+    s.record()
+    for _ in range(iters):
+        fn()
+    e.record()
+    torch.musa.synchronize()
+    ms = s.elapsed_time(e) / iters
+    t = torch.tensor([ms], dtype=torch.float32, device="musa")
+    dist.all_reduce(t, op=dist.ReduceOp.MAX)
+    return float(t.item())
+
+def main():
+    dist.init_process_group(backend="mccl")
+    rank = dist.get_rank()
+    world_size = dist.get_world_size()
+    torch.musa.set_device(rank)
+    cpu_group = dist.new_group(backend="gloo")
+
+    # Initialize MusaJitCustomAllreduce (max_size=128MB)
+    car = MusaJitCustomAllreduce(group=cpu_group, device=torch.device(f"musa:{rank}"), max_size=128 * 1024 * 1024)
+    assert not car.disabled, "MusaJitCustomAllreduce disabled!"
+
+    sizes = [
+        4 * 1024,           # 4 KB  (BS=1, H=2048 BF16)
+        16 * 1024,          # 16 KB (BS=4, H=2048)
+        32 * 1024,          # 32 KB (BS=8, H=2048)
+        64 * 1024,          # 64 KB (BS=16)
+        128 * 1024,         # 128 KB (BS=32)
+        256 * 1024,         # 256 KB (BS=64)
+        512 * 1024,         # 512 KB (BS=128)
+        1024 * 1024,        # 1 MB (256 tokens)
+        2 * 1024 * 1024,    # 2 MB (512 tokens)
+        4 * 1024 * 1024,    # 4 MB (1024 tokens prefill)
+        8 * 1024 * 1024,    # 8 MB (2048 tokens prefill)
+        16 * 1024 * 1024,   # 16 MB (4096 tokens prefill)
+        32 * 1024 * 1024,   # 32 MB (8192 tokens prefill)
+        64 * 1024 * 1024,   # 64 MB (16384 tokens prefill)
+    ]
+
+    if rank == 0:
+        print("=== 8xS5000 Crossover Benchmark: MusaJitCustomAllreduce vs MCCL AllReduce (BF16) ===")
+        print(f"{'Size':>10s} | {'CAR (us)':>10s} | {'MCCL (us)':>10s} | {'Winner':>8s} | {'Speedup':>8s}")
+        print("-" * 58)
+
+    rows = []
+    for nbytes in sizes:
+        numel = nbytes // 2
+        x = torch.randn(numel, dtype=torch.bfloat16, device="musa")
+        iters = 60 if nbytes <= 4 * 1024 * 1024 else 25
+        us_car = bench_dist(lambda: car.custom_all_reduce(x), warmup=10, iters=iters) * 1000.0
+        us_mccl = bench_dist(lambda: dist.all_reduce(x), warmup=10, iters=iters) * 1000.0
+        winner = "CAR" if us_car < us_mccl else "MCCL"
+        ratio = max(us_car, us_mccl) / min(us_car, us_mccl)
+        if rank == 0:
+            sz_str = f"{nbytes//1024} KB" if nbytes < 1024*1024 else f"{nbytes//(1024*1024)} MB"
+            print(f"{sz_str:>10s} | {us_car:10.1f} | {us_mccl:10.1f} | {winner:>8s} | {ratio:7.2f}x")
+            rows.append({"bytes": nbytes, "size": sz_str, "car_us": round(us_car, 2), "mccl_us": round(us_mccl, 2), "winner": winner, "speedup": round(ratio, 2)})
+        del x
+
+    if rank == 0:
+        with open("/workspace/s5000-infer-opt/results/06_car_vs_mccl_crossover.json", "w") as f:
+            json.dump(rows, f, indent=2)
+        print("\nSaved to /workspace/s5000-infer-opt/results/06_car_vs_mccl_crossover.json")
+
+    dist.destroy_process_group()
+
+if __name__ == "__main__":
+    main()
