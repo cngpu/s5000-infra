@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import os
 import torch
@@ -285,7 +286,7 @@ def main():
     dist.barrier()
 
     if rank == 0:
-        out_path = "/workspace/s5000-infer-opt/benchmarks/track3_deepep/overlap_normal_results.json"
+        out_path = str(Path(__file__).resolve().parent / "overlap_normal_results.json")
         with open(out_path, "w") as f:
             json.dump(results, f, indent=2)
         print(f"\nSaved {out_path}", flush=True)

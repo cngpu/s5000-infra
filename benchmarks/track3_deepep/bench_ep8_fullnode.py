@@ -1,3 +1,4 @@
+from pathlib import Path
 import json, os
 import torch, torch_musa
 import torch.distributed as dist
@@ -97,7 +98,7 @@ def main():
         torch.musa.empty_cache()
 
     if rank == 0:
-        with open("/workspace/s5000-infer-opt/results/track3_ep8_fullnode.json", "w") as f:
+        with open(str(Path(__file__).resolve().parents[2] / "results/track3_ep8_fullnode.json"), "w") as f:
             json.dump(results, f, indent=2)
         print("\nSaved 8-GPU EP8 benchmark to /workspace/s5000-infer-opt/results/track3_ep8_fullnode.json")
     dist.destroy_process_group()

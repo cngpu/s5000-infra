@@ -1,3 +1,5 @@
+from pathlib import Path
+import os
 import argparse, json, os, time
 import torch, torch_musa
 from vllm import LLM, SamplingParams
@@ -13,7 +15,7 @@ def main():
     parser.add_argument("--no-ep", dest="ep", action="store_false")
     args = parser.parse_args()
 
-    model_path = "/workspace/models/Qwen3-30B-A3B-FP8"
+    model_path = os.environ.get("S5000_MODEL_PATH", "/workspace/models/Qwen3-30B-A3B-FP8")
     capture_sizes = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 256, 512]
     cg_mode = CUDAGraphMode.FULL_DECODE_ONLY if args.full_decode_only else CUDAGraphMode.FULL_AND_PIECEWISE
 
@@ -88,7 +90,7 @@ def main():
             "total_tps": round(total_tps, 2), "approx_step_ms": round(step_ms, 2),
         })
 
-    out_file = f"/workspace/s5000-infer-opt/results/07_{args.tag}.json"
+    out_file = str(Path(__file__).resolve().parents[1] / f"results/07_{args.tag}.json")
     with open(out_file, "w") as f:
         json.dump(results, f, indent=2)
     print(f"Saved {out_file}")

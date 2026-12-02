@@ -1,9 +1,10 @@
+from pathlib import Path
 import os, time, json
 import torch, torch_musa
 from vllm import LLM, SamplingParams
 
 def main():
-    os.environ["VLLM_TORCH_PROFILER_DIR"] = "/workspace/s5000-infer-opt/results/vllm_qwen3_tp8_profile"
+    os.environ["VLLM_TORCH_PROFILER_DIR"] = str(Path(__file__).resolve().parents[1] / "results/vllm_qwen3_tp8_profile")
     model_path = "/tmp/test_qwen3_meta"
     print("=== Initializing vLLM-MUSA (Qwen3-30B-A3B-FP8, TP=8, load_format=dummy) ===")
     t0 = time.perf_counter()
@@ -45,7 +46,7 @@ def main():
     llm.generate(prompts, SamplingParams(temperature=0.0, max_tokens=16, ignore_eos=True))
     llm.stop_profile()
 
-    with open("/workspace/s5000-infer-opt/results/04_vllm_qwen3_baseline.json", "w") as f:
+    with open(str(Path(__file__).resolve().parents[1] / "results/04_vllm_qwen3_baseline.json"), "w") as f:
         json.dump(results, f, indent=2)
     print("Saved baseline results!")
 

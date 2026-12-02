@@ -1,0 +1,29 @@
+{
+  "tag": "stock_offload",
+  "s5000_opt_enabled": false,
+  "init_s": 74.05,
+  "num_gpu_blocks": 360,
+  "cpu_gb": 32,
+  "doc_token_lens": [
+    15319,
+    15319,
+    15319
+  ],
+  "cold_ttft_ms": [
+    464.69,
+    461.51,
+    459.83
+  ],
+  "restore_ttft_ms": [
+    862.87,
+    151.6,
+    151.02,
+    151.23,
+    150.26,
+    149.83
+  ],
+  "avg_cold_ttft_ms": 462.01,
+  "avg_restore_ttft_ms": 269.47,
+  "ttft_speedup_vs_cold": 1.71,
+  "sanity_gen": " \n\nOkay, let's see. The user provided Document #0, which seems"
+}

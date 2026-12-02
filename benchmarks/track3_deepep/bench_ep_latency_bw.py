@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import os
 import torch
@@ -389,7 +390,7 @@ def main():
             out["benchmarks"].append(entry)
 
     if rank == 0:
-        out_path = "/workspace/s5000-infer-opt/benchmarks/track3_deepep/latency_bw_results.json"
+        out_path = str(Path(__file__).resolve().parent / "latency_bw_results.json")
         with open(out_path, "w") as f:
             json.dump(out, f, indent=2)
         print(f"\nSaved {out_path}", flush=True)

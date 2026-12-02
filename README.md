@@ -53,6 +53,8 @@ Pure `extern "C"` ABI MUSA C++ library (immune to PyTorch C++ ABI drift) exploit
   - **16K ctx**: `86.7%` overlap (`99.15 → 74.04 ms`, `1.34×`), **6.53×** TTFT speedup vs full prefill recompute (`483.3 → 74.0 ms`).
   - **32K ctx**: `~100%` overlap (`191.99 → 128.39 ms`, `1.50×`), **12.87×** TTFT speedup (`1,652.9 → 128.4 ms`).
   - **64K ctx**: `96.2%` overlap (`362.81 → 251.96 ms`, `1.44×`), **23.20×** TTFT speedup (`5,846.4 → 252.0 ms`, **`-5.59 s`** saved) with **24× less KV VRAM** via 2-slot ping-pong staging!
+- **Live `vLLM 0.24.1` `OffloadingConnector` Auto-Hook (`s5000_opt/vllm_patch.py`)**:
+  - Automatically accelerates `SingleDirectionOffloadingHandler` when `S5000_OPT_ENABLE=1`: on 48-layer per-layer KV (`8 KB/block`, `201 MB`), speeds up D2H offload by **`12.9×–18.3×`** (`1.81 → 23.3–33.2 GB/s`) and H2D restore by **`4.28×–4.30×`** (`7.95 → 34.0–34.3 GB/s`), while auto-routing `≥256 KB` cross-layer blocks (`1.5 MB`) directly to native bulk DMA (`35.8 / 39.7 GB/s`, verified live on 8×S5000 15.3K-token eviction-restore with `3.0×` steady-state TTFT speedup).
 - Includes SGLang-compatible `transfer_kv_per_layer`/`transfer_kv_all_layer` & vLLM V1 `MusaKVOffloadingHandler`.
 
 ### 3. Track 3: `MT-DeepEP` MUSA 5.2.0 Bring-Up, 8-GPU EP8 & Breaking the Negative-Overlap Curse (`patches/0003`, `benchmarks/track3_deepep/`)
@@ -72,6 +74,10 @@ Rebuilt `MooreThreads/MT-DeepEP` (`ca030a0`) cleanly from source against MUSA 5.
 ```bash
 export LD_LIBRARY_PATH=/usr/local/musa/lib:/usr/local/mtshmem/lib:/usr/local/openmpi/lib:$LD_LIBRARY_PATH
 export PYTHONPATH=/workspace/s5000-infer-opt/s5000_opt/hook:/workspace/s5000-infer-opt:/workspace/s5000-infer-opt/third_party/MT-DeepEP:$PYTHONPATH
+
+# 0. One-click full Phase 1 verification & summary table
+bash scripts/verify_phase1.sh
+python scripts/summarize_results.py
 
 # 1. Run Track 1 MoE Fusion verification + Graph/Eager benchmark
 python kernels/moe_fusion/verify_and_bench.py

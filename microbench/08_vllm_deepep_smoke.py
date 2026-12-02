@@ -1,3 +1,4 @@
+import os
 import time
 from vllm import LLM, SamplingParams
 from vllm.config import CompilationConfig, CUDAGraphMode
@@ -5,7 +6,7 @@ from vllm.config import CompilationConfig, CUDAGraphMode
 def main():
     t0 = time.perf_counter()
     llm = LLM(
-        model="/workspace/models/Qwen3-30B-A3B-FP8",
+        model=os.environ.get("S5000_MODEL_PATH", "/workspace/models/Qwen3-30B-A3B-FP8"),
         tensor_parallel_size=8,
         enable_expert_parallel=True,
         all2all_backend="deepep_low_latency",

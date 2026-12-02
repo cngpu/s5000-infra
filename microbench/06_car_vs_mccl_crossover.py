@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import torch, torch_musa
 import torch.distributed as dist
@@ -69,7 +70,7 @@ def main():
         del x
 
     if rank == 0:
-        with open("/workspace/s5000-infer-opt/results/06_car_vs_mccl_crossover.json", "w") as f:
+        with open(str(Path(__file__).resolve().parents[1] / "results/06_car_vs_mccl_crossover.json"), "w") as f:
             json.dump(rows, f, indent=2)
         print("\nSaved to /workspace/s5000-infer-opt/results/06_car_vs_mccl_crossover.json")
 

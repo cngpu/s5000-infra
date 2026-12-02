@@ -560,7 +560,7 @@ def main():
         "benchmark_3_ttft_vs_prefill_recompute": pipeline_res["ttft_vs_prefill_recompute"],
     }
 
-    out_path = Path("/workspace/s5000-infer-opt/results/track2_kvcacheio.json")
+    out_path = Path(__file__).resolve().parents[2] / "results/track2_kvcacheio.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2))
     print(f"\nSaved complete benchmark results to {out_path}")

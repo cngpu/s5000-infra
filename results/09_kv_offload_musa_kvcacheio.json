@@ -1,0 +1,29 @@
+{
+  "tag": "musa_kvcacheio",
+  "s5000_opt_enabled": true,
+  "init_s": 73.56,
+  "num_gpu_blocks": 360,
+  "cpu_gb": 32,
+  "doc_token_lens": [
+    15319,
+    15319,
+    15319
+  ],
+  "cold_ttft_ms": [
+    450.36,
+    448.55,
+    451.79
+  ],
+  "restore_ttft_ms": [
+    858.32,
+    153.69,
+    153.21,
+    152.84,
+    191.18,
+    148.78
+  ],
+  "avg_cold_ttft_ms": 450.23,
+  "avg_restore_ttft_ms": 276.34,
+  "ttft_speedup_vs_cold": 1.63,
+  "sanity_gen": " \n\nOkay, let's take a look at Document #0. The user is"
+}

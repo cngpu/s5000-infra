@@ -1,0 +1,94 @@
+{
+  "stock": [
+    {
+      "backend": "stock_vllm",
+      "config": "per_layer_48L_8KB_bs16_tp8",
+      "pattern": "host_contig_gpu_scat",
+      "total_mb": 201.33,
+      "d2h_ms": 110.81,
+      "d2h_gbps": 1.82,
+      "h2d_ms": 25.32,
+      "h2d_gbps": 7.95,
+      "bit_exact": true
+    },
+    {
+      "backend": "stock_vllm",
+      "config": "per_layer_48L_8KB_bs16_tp8",
+      "pattern": "both_scattered",
+      "total_mb": 201.33,
+      "d2h_ms": 111.28,
+      "d2h_gbps": 1.81,
+      "h2d_ms": 25.23,
+      "h2d_gbps": 7.98,
+      "bit_exact": true
+    },
+    {
+      "backend": "stock_vllm",
+      "config": "cross_layer_1T_1.5MB_bs64_tp8",
+      "pattern": "host_contig_gpu_scat",
+      "total_mb": 402.65,
+      "d2h_ms": 11.28,
+      "d2h_gbps": 35.71,
+      "h2d_ms": 10.18,
+      "h2d_gbps": 39.54,
+      "bit_exact": true
+    },
+    {
+      "backend": "stock_vllm",
+      "config": "cross_layer_1T_1.5MB_bs64_tp8",
+      "pattern": "both_scattered",
+      "total_mb": 402.65,
+      "d2h_ms": 11.29,
+      "d2h_gbps": 35.67,
+      "h2d_ms": 10.2,
+      "h2d_gbps": 39.48,
+      "bit_exact": true
+    }
+  ],
+  "musa_kvcacheio": [
+    {
+      "backend": "musa_kvcacheio",
+      "config": "per_layer_48L_8KB_bs16_tp8",
+      "pattern": "host_contig_gpu_scat",
+      "total_mb": 201.33,
+      "d2h_ms": 6.07,
+      "d2h_gbps": 33.17,
+      "h2d_ms": 5.92,
+      "h2d_gbps": 34.02,
+      "bit_exact": true
+    },
+    {
+      "backend": "musa_kvcacheio",
+      "config": "per_layer_48L_8KB_bs16_tp8",
+      "pattern": "both_scattered",
+      "total_mb": 201.33,
+      "d2h_ms": 8.65,
+      "d2h_gbps": 23.28,
+      "h2d_ms": 5.87,
+      "h2d_gbps": 34.29,
+      "bit_exact": true
+    },
+    {
+      "backend": "musa_kvcacheio",
+      "config": "cross_layer_1T_1.5MB_bs64_tp8",
+      "pattern": "host_contig_gpu_scat",
+      "total_mb": 402.65,
+      "d2h_ms": 11.26,
+      "d2h_gbps": 35.75,
+      "h2d_ms": 10.14,
+      "h2d_gbps": 39.69,
+      "bit_exact": true
+    },
+    {
+      "backend": "musa_kvcacheio",
+      "config": "cross_layer_1T_1.5MB_bs64_tp8",
+      "pattern": "both_scattered",
+      "total_mb": 402.65,
+      "d2h_ms": 11.24,
+      "d2h_gbps": 35.82,
+      "h2d_ms": 10.18,
+      "h2d_gbps": 39.57,
+      "bit_exact": true
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+from pathlib import Path
 import os, time, json
 import torch, torch_musa
 from vllm import LLM, SamplingParams
@@ -5,7 +6,7 @@ from vllm.config import CompilationConfig, ProfilerConfig
 
 def main():
     model_path = "/tmp/test_qwen3_meta"
-    prof_dir = "/workspace/s5000-infer-opt/results/vllm_qwen3_tp8_mupti"
+    prof_dir = str(Path(__file__).resolve().parents[1] / "results/vllm_qwen3_tp8_mupti")
     os.makedirs(prof_dir, exist_ok=True)
 
     # MUSA-aware graph budget: 48 layers x 12 piecewise + 12 full = 588 << 1900 cap!
@@ -66,7 +67,7 @@ def main():
     llm.generate(["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * 64, SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
     llm.stop_profile()
 
-    with open("/workspace/s5000-infer-opt/results/05_vllm_qwen3_opt.json", "w") as f:
+    with open(str(Path(__file__).resolve().parents[1] / "results/05_vllm_qwen3_opt.json"), "w") as f:
         json.dump(results, f, indent=2)
     print("Saved optimized results & MUPTI traces!")
 

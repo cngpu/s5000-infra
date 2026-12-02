@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import math
 import time
@@ -156,7 +157,7 @@ def main():
         print(f"  chain={n_ops:4d} ops: eager={ms_e*1e3/n_ops:6.2f} us/op ({ms_e:.3f}ms) | graph={ms_g*1e3/n_ops:5.2f} us/op ({ms_g:.3f}ms) | speedup={ms_e/ms_g:.2f}x")
         results["launch_overhead"][str(n_ops)] = {"eager_us": round(ms_e*1e3/n_ops, 2), "graph_us": round(ms_g*1e3/n_ops, 2), "speedup": round(ms_e/ms_g, 2)}
 
-    with open("/workspace/s5000-infer-opt/results/01_roofline.json", "w") as f:
+    with open(str(Path(__file__).resolve().parents[1] / "results/01_roofline.json"), "w") as f:
         json.dump(results, f, indent=2)
     print("\nSaved results to /workspace/s5000-infer-opt/results/01_roofline.json")
 

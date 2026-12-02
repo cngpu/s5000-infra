@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import torch
 import torch_musa
@@ -200,7 +201,7 @@ def main():
         deep_gemm.set_num_sms(None)
 
     if rank == 0:
-        with open("/workspace/s5000-infer-opt/results/03_overlap_feasibility.json", "w") as f:
+        with open(str(Path(__file__).resolve().parents[1] / "results/03_overlap_feasibility.json"), "w") as f:
             json.dump(results, f, indent=2)
         print("\nSaved results to /workspace/s5000-infer-opt/results/03_overlap_feasibility.json")
     dist.destroy_process_group()

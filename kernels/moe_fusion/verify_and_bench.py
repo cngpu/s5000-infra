@@ -24,12 +24,12 @@ from vllm_musa.jit_kernel.csrc.moe import maybe_fast_moe_sum
 from vllm_musa.jit_kernel.csrc.norm import fused_add_rmsnorm
 from vllm_musa.jit_kernel.csrc.quant import per_token_group_quant_8bit
 
-sys.path.insert(0, "/workspace/s5000-infer-opt/kernels")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import moe_fusion
 
 
 DEVICE = torch.device("musa:0")
-RESULTS_PATH = Path("/workspace/s5000-infer-opt/results/track1_moe_fusion.json")
+RESULTS_PATH = Path(__file__).resolve().parents[2] / "results/track1_moe_fusion.json"
 
 
 def bench_eager(fn, warmup: int = 20, iters: int = 100) -> float:
