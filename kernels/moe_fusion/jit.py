@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +18,7 @@ from tvm_ffi.utils import FileLock
 
 _PKG_DIR = Path(__file__).resolve().parent
 _CSRC_DIR = _PKG_DIR / "csrc"
-_BUILD_ROOT = _PKG_DIR / ".build_cache"
+_ARCH = "mp_31"
 
 
 @functools.cache
@@ -23,11 +27,63 @@ def _musa_home() -> Path:
 
 
 def _mcc() -> str:
-    return os.environ.get("S5000_MCC", str(_musa_home() / "bin" / "mcc"))
+    compiler = os.environ.get("S5000_MCC", str(_musa_home() / "bin" / "mcc"))
+    return os.path.abspath(shutil.which(compiler) or compiler)
+
+
+@functools.cache
+def _compiler_version(compiler: str) -> str:
+    return subprocess.check_output([compiler, "--version"], text=True)
+
+
+def _build_dir(
+    name: str,
+    sources: Sequence[Path],
+    compiler: str,
+    extra_musa_cflags: Sequence[str],
+    fast_math: bool,
+) -> Path:
+    config = [compiler, _compiler_version(compiler), _ARCH, fast_math, extra_musa_cflags]
+    fingerprint = hashlib.sha256(json.dumps(config).encode()).hexdigest()[:24]
+    source_key = hashlib.sha256()
+    for path in (*sources, *sorted(_CSRC_DIR.glob("*.h"))):
+        source_key.update(str(path).encode() + b"\0")
+        source_key.update(hashlib.sha256(path.read_bytes()).digest())
+    variant = Path("moe_fusion") / fingerprint / source_key.hexdigest()[:24] / name
+    root = os.environ.get("S5000_BUILD_CACHE") or os.environ.get("S5000_CACHE_DIR")
+    if root is not None:
+        build_dir = Path(root) / variant
+        build_dir.mkdir(parents=True, exist_ok=True)
+        return build_dir
+    try:
+        build_dir = Path.home() / ".cache" / "s5000_opt" / variant
+        build_dir.mkdir(parents=True, exist_ok=True)
+        if os.access(build_dir, os.W_OK | os.X_OK):
+            return build_dir
+    except (OSError, RuntimeError):
+        pass
+    import tempfile
+
+    uid = os.getuid()
+    user_tmp = Path(tempfile.gettempdir()) / f"s5000_opt_cache-{uid}"
+    try:
+        user_tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
+        st = user_tmp.lstat()
+        if st.st_uid == uid:
+            if st.st_mode & 0o077:
+                os.chmod(user_tmp, 0o700)
+            build_dir = user_tmp / variant
+            build_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return build_dir
+    except OSError:
+        pass
+    build_dir = Path(tempfile.mkdtemp(prefix=f"s5000_opt_cache_{uid}_")) / variant
+    build_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return build_dir
 
 
 def _escape(path: Path) -> str:
-    return path.resolve().as_posix().replace(":", "$:")
+    return path.resolve().as_posix().replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
 
 
 def _write_if_different(path: Path, content: str) -> None:
@@ -39,6 +95,8 @@ def _write_if_different(path: Path, content: str) -> None:
 
 def _ninja_content(
     name: str,
+    build_dir: Path,
+    compiler: str,
     sources: Sequence[Path],
     extra_musa_cflags: Sequence[str],
     fast_math: bool = True,
@@ -61,8 +119,8 @@ def _ninja_content(
         "-fPIC",
         "-O3",
         *fast_math_flags,
-        "--offload-arch=mp_31",
-        "-D__MUSA_ARCH_LIST__=310",
+        f"--offload-arch={_ARCH}",
+        f"-D__MUSA_ARCH_LIST__={_ARCH.removeprefix('mp_')}0",
         "-Wno-error=address-of-temporary",
         "-mllvm", "-mtgpu-opt-level=1",
         "-mllvm", "-mtgpu-load-store-opt=1",
@@ -83,14 +141,14 @@ def _ninja_content(
         "-lmusa",
         "-lmusart",
     ]
-    build_dir = _BUILD_ROOT / name
     cxx_bin = os.environ.get("CXX", "c++")
-    mcflags_str = " ".join(musa_cflags)
-    ldflags_str = " ".join(ldflags)
+    mcflags_str = shlex.join(musa_cflags).replace("$", "$$")
+    ldflags_str = shlex.join(ldflags).replace("$", "$$")
+    compiler = shlex.quote(compiler).replace("$", "$$")
     lines = [
         "ninja_required_version = 1.3",
         f"cxx = {cxx_bin}",
-        f"mcc = {_mcc()}",
+        f"mcc = {compiler}",
         f"musa_cflags = {mcflags_str}",
         f"ldflags = {ldflags_str}",
         "",
@@ -127,17 +185,19 @@ def load_moe_fusion_module(
     fast_math: bool = True,
 ):
     src_paths = [(_CSRC_DIR / s).resolve() for s in sources]
-    build_dir = _BUILD_ROOT / name
-    build_dir.mkdir(parents=True, exist_ok=True)
+    compiler = _mcc()
+    build_dir = _build_dir(name, src_paths, compiler, extra_musa_cflags, fast_math)
     lock_path = build_dir / "build.lock"
     with FileLock(str(lock_path)):
         ninja_file = build_dir / "build.ninja"
-        _write_if_different(ninja_file, _ninja_content(name, src_paths, extra_musa_cflags, fast_math=fast_math))
+        _write_if_different(
+            ninja_file,
+            _ninja_content(name, build_dir, compiler, src_paths, extra_musa_cflags, fast_math),
+        )
         subprocess.run(
             ["ninja", "-C", str(build_dir)],
             check=True,
             stdout=sys.stdout,
             stderr=sys.stderr,
         )
-    so_path = build_dir / f"{name}.so"
-    return tvm_ffi.load_module(str(so_path))
+        return tvm_ffi.load_module(str(build_dir / f"{name}.so"))

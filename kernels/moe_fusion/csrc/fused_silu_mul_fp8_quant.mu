@@ -4,10 +4,11 @@ namespace moe_fusion {
 
 constexpr float kFp8E4M3Max = 448.0f;
 constexpr float kInvFp8E4M3Max = 1.0f / 448.0f;
+constexpr float kLog2E = 0x1.715476p+0f;
 
 // Zero-division power-of-2 H_TILE 2D-tiled vectorized SiLU(gate)*up + 1x128 FP8 E4M3 quantization.
 // 16 threads (half-warp) per 128-element group -> 8 BF16/FP16 elements/thread:
-//   2x 128-bit loads (gate + up), exact cancellation-free FP32 SiLU(gate)*up via expf,
+//   2x 128-bit loads (gate + up), FP32 SiLU activation,
 //   optional input-dtype narrowing before multiply (NARROW_SILU_MUL=true matches vLLM Triton colmajor),
 //   4-step subwarp __shfl_xor_sync max reduction (zero shared mem / barrier),
 //   exact scale clamping (scale_ub on group_scale, min_scale/eps floor),
@@ -65,17 +66,16 @@ void fused_silu_mul_fp8_g128_2d_kernel(
   unpack8_to_float(up_pack, u);
 
   float y[ELEMS_PER_THREAD];
-  float local_amax = 0.0f;
+  // vLLM _C applies scale_ub before flooring, so fminf maps an all-NaN group to the bound.
+  float local_amax = !NARROW_SILU_MUL && HAS_SCALE_UB ? NAN : 0.0f;
 #pragma unroll
   for (int i = 0; i < ELEMS_PER_THREAD; ++i) {
     float val;
     if constexpr (NARROW_SILU_MUL) {
-      // Match vLLM Triton silu_mul_per_token_group_quant_fp8_colmajor:
-      //   glu = (gate / (1 + exp(-gate))).to(input_dtype)
-      //   up  = (mul_in.to(fp32) + 0.0).to(input_dtype)  // IEEE -0.0 + +0.0 -> +0.0
-      //   y   = (glu * up).to(fp32)
-      const float silu_g = g[i] / (1.0f + __expf(-g[i]));
+      // vLLM Triton's tl.exp lowers to exp2 with a rounded FP32 log2(e) multiply.
+      const float silu_g = g[i] / (1.0f + exp2f(-g[i] * kLog2E));
       const float glu_narrow = to_float(from_float<T>(silu_g));
+      // Triton adds beta=+0.0, which converts an up value of -0.0 to +0.0.
       const float up_pos0 = (u[i] == 0.0f) ? 0.0f : u[i];
       val = to_float(from_float<T>(glu_narrow * up_pos0));
     } else {

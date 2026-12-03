@@ -7,7 +7,8 @@ Moore Threads MTT S5000 (mp_31):
   3. fused_add_rmsnorm_fp8_group_quant / fused_rmsnorm_fp8_group_quant :
                                        Single-pass register-resident (Add+)RMSNorm + 1x128 FP8 quant
   4. fused_topk_softmax_renorm / fused_topk_renorm_align :
-                                       Ballot-Argmax half-warp Top-K + Renorm + single-CTA block align
+                                       Warp/subwarp Top-K + Renorm + optional block align
+  5. fused_grouped_topk              : Group-limited routing with optional correction bias
 """
 from __future__ import annotations
 
@@ -57,7 +58,13 @@ def _rmsnorm_fp8_mod():
 
 @functools.lru_cache(maxsize=1)
 def _topk_align_mod():
-    return load_moe_fusion_module("topk_renorm_align", ("fused_topk_renorm_align.mu",))
+    # Compile without -ffast-math (-ffinite-math-only) so -inf / +inf / NaN router mask
+    # sentinels and comparisons preserve exact IEEE non-finite semantics across mcc versions.
+    return load_moe_fusion_module(
+        "topk_renorm_align",
+        ("fused_topk_renorm_align.mu",),
+        fast_math=False,
+    )
 
 
 def prewarm() -> None:
@@ -221,6 +228,17 @@ def fused_rmsnorm_fp8_group_quant(
     return out_q, out_s
 
 
+SUPPORTED_TOPK_EXPERTS = (8, 16, 32, 64, 128, 256)
+SUPPORTED_TOPK_KS = (1, 2, 4, 6, 8)
+SUPPORTED_GROUPED_EXPERTS = (128, 256)
+
+
+def _aligned_router_logits(logits: torch.Tensor) -> torch.Tensor:
+    if logits.shape[1] >= 64 and logits.is_contiguous() and logits.data_ptr() % 16:
+        return logits.clone()
+    return logits
+
+
 def fused_topk_softmax_renorm(
     gating_output: torch.Tensor,
     topk_weights: Optional[torch.Tensor] = None,
@@ -228,14 +246,59 @@ def fused_topk_softmax_renorm(
     topk: int = 8,
     renormalize: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Ballot-Argmax half-warp Top-K Softmax (+ Renormalize) for E=128, K=8."""
-    tokens = gating_output.shape[0]
+    """Route each token to K experts, breaking ties by smaller expert ID.
+
+    Supports E=8,16,32,64,128,256 and K=1,2,4,6,8. NaN logits are treated
+    as masked. All-masked rows have distinct IDs and zero weights.
+    """
+    tokens, experts = gating_output.shape
+    if experts not in (8, 16, 32, 64, 128, 256) or topk not in (1, 2, 4, 6, 8):
+        raise ValueError(f"Unsupported expert count or topk: E={experts}, K={topk}")
+    if topk_weights is not None and topk_weights.shape != (tokens, topk):
+        raise ValueError("topk_weights must have shape (tokens, topk)")
     if topk_weights is None:
         topk_weights = torch.empty((tokens, topk), device=gating_output.device, dtype=torch.float32)
     if topk_ids is None:
         topk_ids = torch.empty((tokens, topk), device=gating_output.device, dtype=torch.int32)
     _topk_align_mod().fused_topk_softmax_renorm(
-        gating_output, topk_weights, topk_ids, bool(renormalize)
+        _aligned_router_logits(gating_output), topk_weights, topk_ids, bool(renormalize)
+    )
+    return topk_weights, topk_ids
+
+
+def fused_grouped_topk(
+    gating_output: torch.Tensor,
+    topk: int,
+    renormalize: bool = True,
+    num_expert_group: int = 8,
+    topk_group: int = 4,
+    scoring_func: str = "sigmoid",
+    routed_scaling_factor: float = 1.0,
+    correction_bias: Optional[torch.Tensor] = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Route contiguous [tokens, 128 or 256] MUSA logits through expert groups.
+
+    Returns FP32 weights and int32 IDs in selection order, with lower IDs winning
+    ties. Optional FP32 correction bias changes selection, and weights use the
+    original scoring function.
+    """
+    if scoring_func not in ("sigmoid", "softmax"):
+        raise ValueError(f"Unsupported scoring function: {scoring_func}")
+    if correction_bias is not None and correction_bias.dtype != torch.float32:
+        correction_bias = correction_bias.to(dtype=torch.float32).contiguous()
+    tokens, _ = gating_output.shape
+    topk_weights = torch.empty((tokens, topk), device=gating_output.device, dtype=torch.float32)
+    topk_ids = torch.empty((tokens, topk), device=gating_output.device, dtype=torch.int32)
+    _topk_align_mod().fused_grouped_topk(
+        gating_output,
+        topk_weights,
+        topk_ids,
+        correction_bias,
+        int(num_expert_group),
+        int(topk_group),
+        scoring_func == "sigmoid",
+        bool(renormalize),
+        float(routed_scaling_factor),
     )
     return topk_weights, topk_ids
 
@@ -289,7 +352,7 @@ def fused_topk_renorm_align(
     has_map = expert_map is not None
     map_arg = expert_map if has_map else _dummy_tensor(gating_output.device, torch.int32).view(-1)
     _topk_align_mod().fused_topk_renorm_align(
-        gating_output,
+        _aligned_router_logits(gating_output),
         topk_weights,
         topk_ids,
         sorted_token_ids,
@@ -304,6 +367,9 @@ def fused_topk_renorm_align(
 
 
 __all__ = [
+    "SUPPORTED_TOPK_EXPERTS",
+    "SUPPORTED_TOPK_KS",
+    "SUPPORTED_GROUPED_EXPERTS",
     "prewarm",
     "fused_moe_weighted_sum",
     "fused_silu_mul_fp8_block_quant",
@@ -311,5 +377,6 @@ __all__ = [
     "fused_rmsnorm_fp8_group_quant",
     "fused_topk_softmax_renorm",
     "fused_topk_renorm_align",
+    "fused_grouped_topk",
     "allocate_align_buffers",
 ]

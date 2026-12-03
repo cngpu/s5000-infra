@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""Comprehensive verification, MUSA Graph replay test, and Eager/Graph benchmark
-for Track 1 S5000 MoE Decode Fusion Kernels.
-
-Saves structured JSON results to /workspace/s5000-infer-opt/results/track1_moe_fusion.json.
-"""
+"""Verify and benchmark Track 1 S5000 MoE decode fusion kernels."""
 from __future__ import annotations
 
+import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -66,6 +62,136 @@ def bench_graph(fn, warmup: int = 20, iters: int = 100, unroll: int = 10) -> flo
     e.record()
     torch.musa.synchronize()
     return s.elapsed_time(e) * 1000.0 / (iters * unroll)
+
+
+def verify_topk(device: torch.device) -> dict:
+    max_error = 0.0
+    for experts in (8, 16, 32, 64, 128, 256):
+        for dtype in (torch.float32, torch.float16, torch.bfloat16):
+            logits = torch.randn(69, experts, dtype=dtype)
+            logits[0].fill_(-torch.inf)
+            logits[1, 4:] = -torch.inf
+            logits[2].fill_(torch.nan)
+            logits[3].zero_()
+            logits[4, :2] = torch.inf
+            logits[5, 1] = torch.nan
+            ref = logits.float().nan_to_num(nan=-torch.inf, neginf=-torch.inf, posinf=torch.inf)
+            order = ref.argsort(dim=-1, descending=True, stable=True)
+            logits = logits.to(device)
+            for topk in (1, 2, 4, 6, 8):
+                ref_ids = order[:, :topk]
+                for renormalize in (False, True):
+                    selected = ref.gather(1, ref_ids)
+                    normalized = selected if renormalize else ref
+                    probabilities = normalized.softmax(dim=-1).nan_to_num()
+                    positives = normalized == torch.inf
+                    count = positives.sum(dim=-1, keepdim=True)
+                    probabilities = torch.where(count > 0, positives / count.clamp(min=1), probabilities)
+                    ref_weights = probabilities if renormalize else probabilities.gather(1, ref_ids)
+                    weights, ids = moe_fusion.fused_topk_softmax_renorm(logits, topk=topk, renormalize=renormalize)
+                    assert torch.equal(ids.cpu(), ref_ids), (experts, dtype, topk, renormalize)
+                    max_error = max(max_error, (weights.cpu() - ref_weights).abs().max().item())
+    assert max_error < 1e-6, max_error
+
+    for experts, topk in ((8, 6), (128, 8), (256, 8)):
+        logits = torch.randn(3, experts, device=device)
+        weights, ids = moe_fusion.fused_topk_softmax_renorm(logits, topk=topk)
+        with torch.musa.device(device):
+            graph = torch.musa.MUSAGraph()
+            with torch.musa.graph(graph, stream=torch.musa.Stream(device=device)):
+                moe_fusion.fused_topk_softmax_renorm(logits, weights, ids, topk)
+        logits[0].fill_(-torch.inf)
+        logits[1, 4:] = -torch.inf
+        with torch.musa.device(device):
+            graph.replay()
+        ref_weights, ref_ids = moe_fusion.fused_topk_softmax_renorm(logits, topk=topk)
+        assert torch.equal(weights, ref_weights) and torch.equal(ids, ref_ids)
+        if experts == 128:
+            aligned = moe_fusion.fused_topk_renorm_align(logits)
+            assert torch.equal(aligned[0], weights) and torch.equal(aligned[1], ids)
+            single_weights, single_ids = moe_fusion.fused_topk_softmax_renorm(logits[:1], topk=topk)
+            assert torch.equal(single_weights, weights[:1]) and torch.equal(single_ids, ids[:1])
+    print(f"  [PASS] Top-K on {device}: 180 E/K/dtype/renorm cases, max weight error={max_error:.2e}, graph=bit-exact")
+    return {"shape_dtype_cases": 180, "max_weight_abs_err": max_error, "musa_graph_bit_exact": True}
+
+
+def verify_grouped_topk(device: torch.device) -> dict:
+    max_error = 0.0
+    cases = 0
+    for experts in (128, 256):
+        bias = torch.randn(experts) * 0.1
+        for dtype in (torch.float32, torch.float16, torch.bfloat16):
+            logits = torch.randn(17, experts, dtype=dtype)
+            inputs = logits.to(device)
+            for scoring in ("sigmoid", "softmax"):
+                probs = logits.float().sigmoid() if scoring == "sigmoid" else logits.float().softmax(-1)
+                for correction in (None, bias):
+                    scores = probs if correction is None else probs + correction
+                    device_bias = None if correction is None else correction.to(device)
+                    groups = scores.view(17, 8, -1)
+                    if correction is None:
+                        group_scores = groups.amax(-1)
+                    else:
+                        group_scores = groups.topk(2, dim=-1).values.sum(-1)
+                    group_ids = group_scores.argsort(dim=-1, descending=True, stable=True)[:, :4]
+                    mask = torch.zeros_like(group_scores, dtype=torch.bool).scatter_(1, group_ids, True)
+                    masked_scores = groups.masked_fill(~mask.unsqueeze(-1), -torch.inf).reshape_as(scores)
+                    ref_ids = masked_scores.argsort(dim=-1, descending=True, stable=True)[:, :8]
+                    ref_weights = probs.gather(1, ref_ids)
+                    for renormalize in (False, True):
+                        weights, ids = moe_fusion.fused_grouped_topk(
+                            inputs, 8, renormalize, scoring_func=scoring,
+                            correction_bias=device_bias, routed_scaling_factor=2.5,
+                        )
+                        expected = ref_weights
+                        if renormalize:
+                            expected = expected / expected.sum(-1, keepdim=True)
+                        assert torch.equal(ids.cpu(), ref_ids), (experts, dtype, scoring, correction is not None)
+                        max_error = max(max_error, (weights.cpu() - expected * 2.5).abs().max().item())
+                        cases += 1
+
+        logits = torch.zeros(3, experts, device=device)
+        correction = torch.zeros(experts, device=device)
+
+        def route():
+            return moe_fusion.fused_grouped_topk(
+                logits, 4, topk_group=1, correction_bias=correction,
+                routed_scaling_factor=2.5,
+            )
+
+        weights, ids = route()
+        assert ids.cpu().tolist() == [list(range(4))] * 3
+        assert torch.all(weights == 0.625)
+        with torch.musa.device(device):
+            graph = torch.musa.MUSAGraph()
+            with torch.musa.graph(graph, stream=torch.musa.Stream(device=device)):
+                graph_weights, graph_ids = route()
+        logits.copy_(torch.randn_like(logits))
+        correction[-experts // 8:].fill_(2)
+        with torch.musa.device(device):
+            graph.replay()
+        weights, ids = route()
+        assert torch.equal(graph_weights, weights) and torch.equal(graph_ids, ids)
+        assert torch.all(ids >= experts - experts // 8)
+
+        group_size = experts // 8
+        logits = torch.zeros(2, experts, device=device)
+        logits[1].fill_(-torch.inf)
+        logits[1, 5 * group_size + 3] = torch.nan
+        correction.fill_(-torch.inf)
+        correction[5 * group_size + 3] = torch.inf
+        correction[7 * group_size + 1] = torch.inf
+        for scoring in ("sigmoid", "softmax"):
+            weights, ids = moe_fusion.fused_grouped_topk(
+                logits, 3, topk_group=1, scoring_func=scoring, correction_bias=correction,
+            )
+            assert ids.cpu().tolist() == [
+                [5 * group_size + 3, 5 * group_size, 5 * group_size + 1], [0, 1, 2]
+            ]
+            assert weights.cpu().tolist() == [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    assert max_error < 1e-6, max_error
+    print(f"  [PASS] Grouped Top-K on {device}: {cases} cases, max weight error={max_error:.2e}, graph=bit-exact")
+    return {"cases": cases, "max_weight_abs_err": max_error, "musa_graph_bit_exact": True}
 
 
 def verify_all() -> dict:
@@ -166,14 +292,19 @@ def verify_all() -> dict:
         ("zeros", torch.zeros((16, 1536), dtype=torch.bfloat16, device=DEVICE), None),
         ("scale_ub", (torch.randn((16, 1536), generator=g_edge) * 20.0).to(torch.bfloat16).to(DEVICE), torch.tensor([0.05], dtype=torch.float32, device=DEVICE)),
     ]
+    for dtype in (torch.bfloat16, torch.float16):
+        nan_group = torch.full((3, 256), torch.nan, dtype=dtype, device=DEVICE)
+        edge_cases.extend([
+            ("all_nan", nan_group, None),
+            ("all_nan_scale_ub", nan_group, torch.tensor([0.05], device=DEVICE)),
+        ])
     for ename, ex, eub in edge_cases:
         rq = torch.empty((ex.shape[0], ex.shape[1] // 2), device=DEVICE, dtype=torch.float8_e4m3fn)
         rs = torch.empty((ex.shape[0], ex.shape[1] // 256), device=DEVICE, dtype=torch.float32)
         torch.ops._C.silu_and_mul_per_block_quant(rq, ex, rs, 128, eub, False)
         oq, os_ = moe_fusion.fused_silu_mul_fp8_block_quant(ex, group_size=128, scale_ub=eub, narrow_silu_mul=False)
         bit_diff = int((rq.view(torch.uint8) != oq.view(torch.uint8)).sum().item())
-        max_s_err = float((rs - os_).abs().max().item())
-        assert bit_diff == 0 and max_s_err < 1e-6, f"Edge case {ename} failed: bit_diff={bit_diff}, max_s_err={max_s_err}"
+        assert bit_diff == 0 and torch.equal(rs.view(torch.int32), os_.view(torch.int32)), (ename, bit_diff)
     from vllm.model_executor.layers.quantization.utils.fp8_utils import silu_mul_per_token_group_quant_fp8_colmajor as _stock_cm
     x_cm = (torch.randn((128, 1536), generator=g_edge) * 2.0).to(torch.bfloat16).to(DEVICE)
     cm_aq, cm_as = _stock_cm(x_cm, use_ue8m0=False, group_size=128)
@@ -202,12 +333,23 @@ def verify_all() -> dict:
     for idx, (gv, uv) in enumerate(ext16_pairs):
         ext16_x[idx, :128] = gv
         ext16_x[idx, 128:] = uv
+    fp16_patterns = all_u16.view(torch.float16)
+    finite_fp16 = fp16_patterns[torch.isfinite(fp16_patterns)]
+    finite_fp16 = F.pad(finite_fp16, (0, 512 * 128 - finite_fp16.numel())).view(512, 128).to(DEVICE)
+    fp16_random = torch.randn(4096, 1536, generator=g_edge).to(torch.float16)
+    fp16_random[:2].zero_()
+    fp16_random[:2, :2] = torch.tensor([[-0.7138671875, 2.298828125], [-4.921875, 3.953125]])
+    fp16_random[:2, 768:770] = torch.tensor([[0.71435546875, 6.25], [1.591796875, -3.701171875]])
     for sname, sx in [
         ("196_extreme_bf16", ext_x),
         ("all_65280_bf16_u1", torch.cat([f512, torch.ones_like(f512)], dim=1).contiguous()),
         ("all_65280_bf16_self", torch.cat([f512, f512], dim=1).contiguous()),
         ("rand_wide_128x1536", x_wide),
         ("144_extreme_fp16", ext16_x),
+        ("all_63488_fp16_u1", torch.cat([finite_fp16, torch.ones_like(finite_fp16)], dim=1)),
+        ("all_63488_fp16_self", torch.cat([finite_fp16, finite_fp16], dim=1)),
+        ("random_4096x1536_fp16_with_midpoints", fp16_random.to(DEVICE)),
+        ("random_4096x1536_bf16", torch.randn(4096, 1536, generator=g_edge).to(DEVICE, torch.bfloat16)),
     ]:
         rq = torch.empty((sx.shape[0], sx.shape[1] // 2), device=DEVICE, dtype=torch.float8_e4m3fn)
         rs = torch.empty((sx.shape[0], sx.shape[1] // 256), device=DEVICE, dtype=torch.float32)
@@ -303,6 +445,9 @@ def verify_all() -> dict:
         nt = ntpp_o.item()
         assert (sid_o[nt:] == pad_val).all()
         assert sorted([v for v in sid_o[:nt].tolist() if v < pad_val]) == list(range(bs * 8))
+        slots = sid_o[:nt].view(-1, 16)
+        assigned = ti_o.flatten()[slots.clamp(max=pad_val - 1).long()]
+        assert torch.all((slots == pad_val) | (assigned == eids_o[:nt // 16, None]))
 
         # Test expert_map (EP8: 16 local experts)
         emap = torch.full((128,), -1, dtype=torch.int32, device=DEVICE)
@@ -335,6 +480,15 @@ def verify_all() -> dict:
         "musa_graph_bit_exact": True,
     }
     print(f"  [PASS] Kernel 4: exact IDs/ntpp/eids/expert_map, max_w_err={max_w_err4:.2e}, graph=bit-exact")
+    report["fused_topk_softmax_renorm"] = verify_topk(DEVICE)
+    report["fused_grouped_topk"] = verify_grouped_topk(DEVICE)
+    if torch.musa.device_count() > 1 and torch.musa.current_device() == 0:
+        device = torch.device("musa:1")
+        report["musa:1_from_device_0"] = {
+            "topk": verify_topk(device),
+            "grouped_topk": verify_grouped_topk(device),
+        }
+        assert torch.musa.current_device() == 0
     return report
 
 
@@ -579,12 +733,14 @@ def compute_layer_budget_projection(bench_res: dict) -> dict:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-only", action="store_true", help="Skip latency benchmarks")
+    parser.add_argument("--save-results", action="store_true", help=f"Write JSON to {RESULTS_PATH}")
+    parser.add_argument("--out", type=Path, help="Write JSON to this path")
+    args = parser.parse_args()
     moe_fusion.prewarm()
     props = torch.musa.get_device_properties(0)
     verification = verify_all()
-    benchmarks = run_benchmarks()
-    projection = compute_layer_budget_projection(benchmarks)
-
     payload = {
         "metadata": {
             "track": "Track 1 - S5000 MoE Decode Fusion Kernels",
@@ -596,21 +752,27 @@ def main():
             "torch_version": torch.__version__,
             "torch_musa_version": torch_musa.__version__,
             "compiler": "mcc 5.2.0 (--offload-arch=mp_31) + TVM FFI",
-            "module_path": "/workspace/s5000-infer-opt/kernels/moe_fusion/__init__.py",
+            "module_path": str(Path(moe_fusion.__file__).resolve()),
         },
         "verification": verification,
-        "benchmarks": benchmarks,
-        "qwen3_30b_a3b_48L_glue_projection": projection,
     }
 
-    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS_PATH.write_text(json.dumps(payload, indent=2) + "\n")
-    print(f"\n=== Saved full results to {RESULTS_PATH} ===")
-    print("48-Layer Qwen3-30B-A3B-FP8 Glue Projection (MUSA Graph):")
-    for k, v in projection.items():
-        bg, og = v["base_glue_us_per_layer"], v["ours_glue_us_per_layer"]
-        sp, sv = v["glue_speedup_vs_mupti_baseline"], v["saved_ms_per_48L_step"]
-        print(f"  {k}: {bg}us -> {og}us/layer ({sp}x, saves {sv} ms/step across 48L)")
+    if not args.verify_only:
+        benchmarks = run_benchmarks()
+        projection = compute_layer_budget_projection(benchmarks)
+        payload["benchmarks"] = benchmarks
+        payload["qwen3_30b_a3b_48L_glue_projection"] = projection
+        print("48-Layer Qwen3-30B-A3B-FP8 Glue Projection (MUSA Graph):")
+        for k, v in projection.items():
+            bg, og = v["base_glue_us_per_layer"], v["ours_glue_us_per_layer"]
+            sp, sv = v["glue_speedup_vs_mupti_baseline"], v["saved_ms_per_48L_step"]
+            print(f"  {k}: {bg}us -> {og}us/layer ({sp}x, saves {sv} ms/step across 48L)")
+
+    out = args.out if args.out is not None else RESULTS_PATH if args.save_results else None
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, indent=2) + "\n")
+        print(f"\n=== Saved results to {out} ===")
 
 
 if __name__ == "__main__":
