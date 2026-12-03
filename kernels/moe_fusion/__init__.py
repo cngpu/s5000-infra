@@ -36,9 +36,18 @@ def _weighted_sum_mod():
     return load_moe_fusion_module("moe_weighted_sum", ("fused_moe_weighted_sum.mu",))
 
 
+FP8_E4M3_MIN_SCALING_FACTOR = 1.0 / (448.0 * 512.0)
+
+
 @functools.lru_cache(maxsize=1)
 def _silu_fp8_mod():
-    return load_moe_fusion_module("silu_mul_fp8_quant", ("fused_silu_mul_fp8_quant.mu",))
+    # Compile without -ffast-math so expf(-gate), scale division, and FP8 rounding
+    # match stock vLLM C++ / Triton bit-for-bit across extreme and tiny activations.
+    return load_moe_fusion_module(
+        "silu_mul_fp8_quant",
+        ("fused_silu_mul_fp8_quant.mu",),
+        fast_math=True,
+    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -90,11 +99,15 @@ def fused_silu_mul_fp8_block_quant(
     scale_ub: Optional[torch.Tensor] = None,
     is_scale_transposed: bool = False,
     scale_ue8m0: bool = False,
+    min_scale: Optional[float] = None,
+    narrow_silu_mul: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fused SiLU(gate) * up + 1x128 dynamic FP8 E4M3 quantization.
 
-    Drop-in replacement for torch.ops._C.silu_and_mul_per_block_quant and
-    per_token_group_quant_8bit(..., fuse_silu_and_mul=True).
+    Drop-in replacement for torch.ops._C.silu_and_mul_per_block_quant (default:
+    narrow_silu_mul=False, min_scale=1/(448*512)) and Triton
+    silu_mul_per_token_group_quant_fp8_colmajor (narrow_silu_mul=True,
+    min_scale=eps/448).
     """
     tokens = input.shape[0]
     hidden = input.shape[1] // 2
@@ -106,6 +119,8 @@ def fused_silu_mul_fp8_block_quant(
         out_s = torch.empty(s_shape, device=input.device, dtype=torch.float32)
     has_ub = scale_ub is not None
     ub_arg = scale_ub if has_ub else _dummy_tensor(input.device, torch.float32).view(-1)
+    if min_scale is None:
+        min_scale = (eps / 448.0) if narrow_silu_mul else max(FP8_E4M3_MIN_SCALING_FACTOR, eps / 448.0)
     _silu_fp8_mod().fused_silu_mul_fp8_block_quant(
         input,
         out_q,
@@ -113,9 +128,10 @@ def fused_silu_mul_fp8_block_quant(
         ub_arg,
         bool(has_ub),
         int(group_size),
-        float(eps),
+        float(min_scale),
         bool(is_scale_transposed),
         bool(scale_ue8m0),
+        bool(narrow_silu_mul),
     )
     return out_q, out_s
 

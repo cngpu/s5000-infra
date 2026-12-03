@@ -72,7 +72,7 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
         sys.path.insert(0, repo_root)
 
     try:
-        from kernels.musa_kvcacheio import get_staging_pool, transfer_kv_pages
+        from kernels.musa_kvcacheio import StagingPool, transfer_kv_pages
         from vllm.platforms import current_platform
         from vllm.v1.kv_offload.base import BlockIDsLoadStoreSpec, GPULoadStoreSpec
         import vllm.v1.kv_offload.cpu.gpu_worker as gw
@@ -81,6 +81,7 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
         return False
 
     _orig_transfer_async = gw.SingleDirectionOffloadingHandler.transfer_async
+    _orig_shutdown = gw.SingleDirectionOffloadingHandler.shutdown
 
     def _musa_kvcacheio_transfer_async(self, job_id: int, transfer_spec) -> bool:
         if (
@@ -157,7 +158,13 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
 
         gpu_ref_tensor = self.src_tensors[0] if self.gpu_to_cpu else self.dst_tensors[0]
         dev_idx = gpu_ref_tensor.device.index or 0
-        staging_pool = get_staging_pool(dev_idx)
+        # Dedicated per-handler StagingPool: D2H and H2D SingleDirectionOffloadingHandler
+        # instances execute concurrently on independent MUSA streams and must never
+        # share a GPU staging buffer.
+        staging_pool = getattr(self, "_s5000_staging_pool", None)
+        if staging_pool is None:
+            staging_pool = StagingPool(device=dev_idx)
+            self._s5000_staging_pool = staging_pool
 
         with current_platform.stream(stream):
             start_event.record(stream)
@@ -192,7 +199,15 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
         _CALL_COUNTS["kv_offload_bytes"] += num_transfer_bytes
         return True
 
+    def _musa_kvcacheio_shutdown(self):
+        _orig_shutdown(self)
+        staging_pool = getattr(self, "_s5000_staging_pool", None)
+        if staging_pool is not None:
+            staging_pool.release()
+            self._s5000_staging_pool = None
+
     gw.SingleDirectionOffloadingHandler.transfer_async = _musa_kvcacheio_transfer_async
+    gw.SingleDirectionOffloadingHandler.shutdown = _musa_kvcacheio_shutdown
     _KV_HOOK_INSTALLED = True
     if verbose or os.environ.get("S5000_OPT_VERBOSE") == "1":
         print(
@@ -290,10 +305,11 @@ def install(verbose: bool = False) -> bool:
                 out_q, out_s = fused_silu_mul_fp8_block_quant(
                     input,
                     group_size=128,
-                    eps=1e-10,
                     scale_ub=scale_ub,
                     is_scale_transposed=is_scale_transposed,
                     scale_ue8m0=False,
+                    min_scale=1.0 / (448.0 * 512.0),
+                    narrow_silu_mul=False,
                 )
                 if is_scale_transposed:
                     out_s = out_s.t()
@@ -342,6 +358,8 @@ def install(verbose: bool = False) -> bool:
                     eps=eps,
                     is_scale_transposed=True,
                     scale_ue8m0=False,
+                    min_scale=eps / 448.0,
+                    narrow_silu_mul=True,
                 )
                 return out_q, out_s.t()
             return _orig_silu_colmajor(

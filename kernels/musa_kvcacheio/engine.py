@@ -57,6 +57,10 @@ class StagingPool:
             self.host_staging_bytes = need
         return self._host_buf
 
+    def release(self) -> None:
+        self._gpu_buf = None
+        self._host_buf = None
+
 
 _GLOBAL_STAGING_POOLS: Dict[int, StagingPool] = {}
 
@@ -511,7 +515,10 @@ class MusaKVOffloadingHandler:
         self.gpu_to_cpu = gpu_to_cpu
         self.mode = mode
         dev_idx = self.gpu_tensors[0].device.index or 0
-        self.staging_pool = staging_pool or get_staging_pool(dev_idx)
+        self._owns_staging_pool = staging_pool is None
+        # Each handler owns a dedicated StagingPool so concurrent D2H/H2D
+        # handlers on independent streams never overwrite each other's staging buffer.
+        self.staging_pool = staging_pool if staging_pool is not None else StagingPool(device=dev_idx)
         self._stream_pool: deque[torch.musa.Stream] = deque(
             torch.musa.Stream(device=dev_idx) for _ in range(num_streams)
         )
@@ -531,6 +538,9 @@ class MusaKVOffloadingHandler:
             # Ensure GPU KV writes on compute_stream complete before D2H read
             cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
             stream.wait_stream(cs)
+        if self._in_flight:
+            # Serialize same-handler transfers so back-to-back jobs do not race on self.staging_pool
+            stream.wait_event(self._in_flight[-1].end_event)
 
         start_ev = torch.musa.Event(enable_timing=True)
         end_ev = torch.musa.Event(enable_timing=True)
@@ -580,9 +590,21 @@ class MusaKVOffloadingHandler:
             })
         return done
 
-    def wait(self, job_ids: Sequence[int]) -> None:
+    def wait(self, job_ids: Sequence[int], host_sync: bool = True) -> None:
         cur = torch.musa.current_stream()
         for jid in job_ids:
             ev = self._events_by_job.get(jid)
             if ev is not None:
-                cur.wait_event(ev)
+                if host_sync:
+                    ev.synchronize()
+                else:
+                    cur.wait_event(ev)
+
+    def shutdown(self) -> None:
+        while self._in_flight:
+            rec = self._in_flight.popleft()
+            rec.end_event.synchronize()
+        self._events_by_job.clear()
+        self._stream_pool.clear()
+        if self._owns_staging_pool and self.staging_pool is not None:
+            self.staging_pool.release()

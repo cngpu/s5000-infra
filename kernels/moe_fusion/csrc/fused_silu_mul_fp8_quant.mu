@@ -3,14 +3,22 @@
 namespace moe_fusion {
 
 constexpr float kFp8E4M3Max = 448.0f;
-constexpr float kFp8E4M3MaxInv = 1.0f / 448.0f;
 
 // Zero-division power-of-2 H_TILE 2D-tiled vectorized SiLU(gate)*up + 1x128 FP8 E4M3 quantization.
 // 16 threads (half-warp) per 128-element group -> 8 BF16/FP16 elements/thread:
-//   2x 128-bit loads (gate + up), pure FP32 fast_silu(gate)*up via tanhf,
+//   2x 128-bit loads (gate + up), exact cancellation-free FP32 SiLU(gate)*up via expf,
+//   optional input-dtype narrowing before multiply (NARROW_SILU_MUL=true matches vLLM Triton colmajor),
 //   4-step subwarp __shfl_xor_sync max reduction (zero shared mem / barrier),
+//   exact scale clamping (scale_ub on group_scale, min_scale floor),
 //   2x __musa_cvt_float4_to_fp8x4 + 1x LSU.ST.B64 (slc=new).
-template <typename T, int H_TILE_LOG2, int T_TILE, bool TRANSPOSED_SCALE, bool SCALE_UE8M0, bool HAS_SCALE_UB>
+template <
+    typename T,
+    int H_TILE_LOG2,
+    int T_TILE,
+    bool TRANSPOSED_SCALE,
+    bool SCALE_UE8M0,
+    bool HAS_SCALE_UB,
+    bool NARROW_SILU_MUL>
 __global__ __launch_bounds__((1 << H_TILE_LOG2) * T_TILE * 16)
 void fused_silu_mul_fp8_g128_2d_kernel(
     const T* __restrict__ input,
@@ -19,7 +27,7 @@ void fused_silu_mul_fp8_g128_2d_kernel(
     const float* __restrict__ scale_ub_ptr,
     int num_tokens,
     int num_groups,
-    float eps) {
+    float min_scale) {
   constexpr int H_TILE = 1 << H_TILE_LOG2;
   constexpr int H_MASK = H_TILE - 1;
   constexpr int THREADS_PER_GROUP = 16;
@@ -55,29 +63,44 @@ void fused_silu_mul_fp8_g128_2d_kernel(
   unpack8_to_float(up_pack, u);
 
   float y[ELEMS_PER_THREAD];
-  float local_amax = eps;
+  float local_amax = 0.0f;
 #pragma unroll
   for (int i = 0; i < ELEMS_PER_THREAD; ++i) {
-    const float half_g = 0.5f * g[i];
-    const float val = (half_g * (1.0f + tanhf(half_g))) * u[i];
+    float val;
+    if constexpr (NARROW_SILU_MUL) {
+      // Match vLLM Triton silu_mul_per_token_group_quant_fp8_colmajor:
+      //   glu = (gate / (1 + exp(-gate))).to(input_dtype)
+      //   y   = (glu * up).to(fp32)
+      const float silu_g = g[i] / (1.0f + expf(-g[i]));
+      const float glu_narrow = to_float(from_float<T>(silu_g));
+      val = to_float(from_float<T>(glu_narrow * u[i]));
+    } else {
+      // Match vLLM C++ silu_and_mul_per_block_quant:
+      //   sigmoid_gate = 1.0f / (1.0f + expf(-gate))
+      //   result       = (gate * sigmoid_gate) * up
+      val = (g[i] * u[i]) / (1.0f + expf(-g[i]));
+    }
     y[i] = val;
     local_amax = fmaxf(local_amax, fabsf(val));
   }
 
-  float group_amax = subwarp_reduce_max<THREADS_PER_GROUP>(local_amax);
+  const float group_amax = subwarp_reduce_max<THREADS_PER_GROUP>(local_amax);
+  float group_scale = group_amax / kFp8E4M3Max;
   if constexpr (HAS_SCALE_UB) {
-    group_amax = fminf(group_amax, *scale_ub_ptr);
+    group_scale = fminf(group_scale, *scale_ub_ptr);
   }
-  group_amax = fmaxf(group_amax, eps);
+  group_scale = fmaxf(group_scale, min_scale);
 
-  float scale_out, inv_scale;
+  float scale_out;
+  uint64_t packed_fp8;
   if constexpr (SCALE_UE8M0) {
-    const int exp_s = fast_log2_ceil(group_amax * kFp8E4M3MaxInv);
+    const int exp_s = fast_log2_ceil(group_scale);
     scale_out = fast_pow2(exp_s);
-    inv_scale = fast_pow2(-exp_s);
+    const float inv_scale = fast_pow2(-exp_s);
+    packed_fp8 = pack_fp8x8(y, inv_scale);
   } else {
-    scale_out = group_amax * kFp8E4M3MaxInv;
-    inv_scale = kFp8E4M3Max / group_amax;
+    scale_out = group_scale;
+    packed_fp8 = pack_fp8x8_div(y, scale_out);
   }
 
   if (lane == 0) {
@@ -88,12 +111,16 @@ void fused_silu_mul_fp8_g128_2d_kernel(
     }
   }
 
-  const uint64_t packed_fp8 = pack_fp8x8(y, inv_scale);
   __mt_fp8_e4m3* dst_ptr = out_q + token_idx * hidden + elem_col;
-  st_global_b64_slc_new(reinterpret_cast<uint64_t*>(dst_ptr), packed_fp8);
+  *reinterpret_cast<uint64_t*>(dst_ptr) = packed_fp8;
 }
 
-template <typename T, bool TRANSPOSED_SCALE, bool SCALE_UE8M0, bool HAS_SCALE_UB>
+template <
+    typename T,
+    bool TRANSPOSED_SCALE,
+    bool SCALE_UE8M0,
+    bool HAS_SCALE_UB,
+    bool NARROW_SILU_MUL>
 void launch_silu_mul_fp8_g128(
     const T* input_ptr,
     __mt_fp8_e4m3* out_q_ptr,
@@ -101,7 +128,7 @@ void launch_silu_mul_fp8_g128(
     const float* scale_ub_ptr,
     int num_tokens,
     int num_groups,
-    float eps,
+    float min_scale,
     musaStream_t stream) {
   auto launch = [&](auto h_log2_tag, auto t_tag) {
     constexpr int HLOG2 = decltype(h_log2_tag)::value;
@@ -109,38 +136,40 @@ void launch_silu_mul_fp8_g128(
     constexpr int TT = decltype(t_tag)::value;
     const dim3 grid((num_groups + HT - 1) / HT, (num_tokens + TT - 1) / TT);
     const dim3 block(HT * TT * 16);
-    fused_silu_mul_fp8_g128_2d_kernel<T, HLOG2, TT, TRANSPOSED_SCALE, SCALE_UE8M0, HAS_SCALE_UB>
-        <<<grid, block, 0, stream>>>(
-            input_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps);
+    fused_silu_mul_fp8_g128_2d_kernel<
+        T,
+        HLOG2,
+        TT,
+        TRANSPOSED_SCALE,
+        SCALE_UE8M0,
+        HAS_SCALE_UB,
+        NARROW_SILU_MUL><<<grid, block, 0, stream>>>(
+        input_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale);
   };
 
-  if (num_groups % 16 == 0) {
-    if (num_tokens <= 16) {
-      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 1>{});  // 32 th
-    } else if (num_tokens <= 64) {
-      launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 1>{});  // 64 th
-    } else if (num_tokens <= 256) {
-      launch(std::integral_constant<int, 3>{}, std::integral_constant<int, 1>{});  // 128 th
-    } else {
-      launch(std::integral_constant<int, 4>{}, std::integral_constant<int, 1>{});  // 256 th
-    }
-  } else if (num_groups % 4 == 0) {
-    if (num_tokens <= 16) {
-      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 1>{});  // 32 th
-    } else if (num_tokens <= 64) {
-      launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 1>{});  // 64 th
-    } else if (num_tokens <= 256) {
+  if (num_tokens <= 16) {
+    if (num_groups >= 8) {
+      launch(std::integral_constant<int, 3>{}, std::integral_constant<int, 2>{});  // 256 th
+    } else if (num_groups >= 4) {
       launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 2>{});  // 128 th
+    } else {
+      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 4>{});  // 128 th
+    }
+  } else if (num_tokens <= 128) {
+    if (num_groups >= 4) {
+      launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 4>{});  // 256 th
+    } else {
+      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 8>{});  // 256 th
+    }
+  } else if (num_groups >= 4) {
+    if (num_tokens >= 512) {
+      launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 4>{});  // 256 th
     } else {
       launch(std::integral_constant<int, 2>{}, std::integral_constant<int, 4>{});  // 256 th
     }
-  } else if (num_groups % 2 == 0) {
-    if (num_tokens <= 16) {
-      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 1>{});  // 32 th
-    } else if (num_tokens <= 64) {
-      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 2>{});  // 64 th
-    } else if (num_tokens <= 256) {
-      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 4>{});  // 128 th
+  } else if (num_groups >= 2) {
+    if (num_tokens >= 512) {
+      launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 8>{});  // 256 th
     } else {
       launch(std::integral_constant<int, 1>{}, std::integral_constant<int, 8>{});  // 256 th
     }
@@ -157,9 +186,10 @@ void fused_silu_mul_fp8_block_quant_entry(
     tvm::ffi::TensorView scale_ub,
     bool has_scale_ub,
     int64_t group_size,
-    double eps,
+    double min_scale,
     bool is_scale_transposed,
-    bool scale_ue8m0) {
+    bool scale_ue8m0,
+    bool narrow_silu_mul) {
   MF_CHECK_MUSA_CONTIGUOUS(input);
   MF_CHECK_MUSA_CONTIGUOUS(out_q);
   MF_CHECK_MUSA_CONTIGUOUS(out_s);
@@ -193,37 +223,42 @@ void fused_silu_mul_fp8_block_quant_entry(
   auto* out_q_ptr = static_cast<__mt_fp8_e4m3*>(out_q.data_ptr());
   auto* out_s_ptr = static_cast<float*>(out_s.data_ptr());
   const float* scale_ub_ptr = has_scale_ub ? static_cast<const float*>(scale_ub.data_ptr()) : nullptr;
-  const float eps_f = static_cast<float>(eps);
+  const float min_scale_f = static_cast<float>(min_scale);
 
   const DLDataType dt = input.dtype();
 
-  auto dispatch_flags = [&](auto type_tag) {
+  auto dispatch_narrow = [&](auto type_tag, auto trans_tag, auto ue8m0_tag, auto ub_tag) {
     using T = decltype(type_tag);
+    constexpr bool TR = decltype(trans_tag)::value;
+    constexpr bool UE = decltype(ue8m0_tag)::value;
+    constexpr bool UB = decltype(ub_tag)::value;
     const T* in_ptr = static_cast<const T*>(input.data_ptr());
-    if (!is_scale_transposed && !scale_ue8m0 && !has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, false, false, false>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (is_scale_transposed && !scale_ue8m0 && !has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, true, false, false>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (!is_scale_transposed && scale_ue8m0 && !has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, false, true, false>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (!is_scale_transposed && !scale_ue8m0 && has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, false, false, true>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (is_scale_transposed && !scale_ue8m0 && has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, true, false, true>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (is_scale_transposed && scale_ue8m0 && !has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, true, true, false>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
-    } else if (!is_scale_transposed && scale_ue8m0 && has_scale_ub) {
-      launch_silu_mul_fp8_g128<T, false, true, true>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
+    if (narrow_silu_mul) {
+      launch_silu_mul_fp8_g128<T, TR, UE, UB, true>(
+          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale_f, stream);
     } else {
-      launch_silu_mul_fp8_g128<T, true, true, true>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, stream);
+      launch_silu_mul_fp8_g128<T, TR, UE, UB, false>(
+          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale_f, stream);
+    }
+  };
+
+  auto dispatch_flags = [&](auto type_tag) {
+    if (!is_scale_transposed && !scale_ue8m0 && !has_scale_ub) {
+      dispatch_narrow(type_tag, std::false_type{}, std::false_type{}, std::false_type{});
+    } else if (is_scale_transposed && !scale_ue8m0 && !has_scale_ub) {
+      dispatch_narrow(type_tag, std::true_type{}, std::false_type{}, std::false_type{});
+    } else if (!is_scale_transposed && scale_ue8m0 && !has_scale_ub) {
+      dispatch_narrow(type_tag, std::false_type{}, std::true_type{}, std::false_type{});
+    } else if (!is_scale_transposed && !scale_ue8m0 && has_scale_ub) {
+      dispatch_narrow(type_tag, std::false_type{}, std::false_type{}, std::true_type{});
+    } else if (is_scale_transposed && !scale_ue8m0 && has_scale_ub) {
+      dispatch_narrow(type_tag, std::true_type{}, std::false_type{}, std::true_type{});
+    } else if (is_scale_transposed && scale_ue8m0 && !has_scale_ub) {
+      dispatch_narrow(type_tag, std::true_type{}, std::true_type{}, std::false_type{});
+    } else if (!is_scale_transposed && scale_ue8m0 && has_scale_ub) {
+      dispatch_narrow(type_tag, std::false_type{}, std::true_type{}, std::true_type{});
+    } else {
+      dispatch_narrow(type_tag, std::true_type{}, std::true_type{}, std::true_type{});
     }
   };
 

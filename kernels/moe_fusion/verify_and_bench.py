@@ -157,7 +157,32 @@ def verify_all() -> dict:
         "transposed_scale_exact": True,
         "musa_graph_bit_exact": True,
     }
-    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, graph=bit-exact")
+    # Edge-case parity tests against stock vllm::_C & Triton colmajor
+    g_edge = torch.Generator().manual_seed(42)
+    edge_cases = [
+        ("extreme", (torch.randn((16, 1536), generator=g_edge) * 30.0).to(torch.bfloat16).to(DEVICE), None),
+        ("neg_gate", torch.cat([-(torch.rand((16, 768), generator=g_edge) * 25.0 + 1.0), torch.randn((16, 768), generator=g_edge) * 10.0], dim=1).to(torch.bfloat16).to(DEVICE), None),
+        ("tiny", (torch.randn((16, 1536), generator=g_edge) * 1e-4).to(torch.bfloat16).to(DEVICE), None),
+        ("zeros", torch.zeros((16, 1536), dtype=torch.bfloat16, device=DEVICE), None),
+        ("scale_ub", (torch.randn((16, 1536), generator=g_edge) * 20.0).to(torch.bfloat16).to(DEVICE), torch.tensor([0.05], dtype=torch.float32, device=DEVICE)),
+    ]
+    for ename, ex, eub in edge_cases:
+        rq = torch.empty((ex.shape[0], ex.shape[1] // 2), device=DEVICE, dtype=torch.float8_e4m3fn)
+        rs = torch.empty((ex.shape[0], ex.shape[1] // 256), device=DEVICE, dtype=torch.float32)
+        torch.ops._C.silu_and_mul_per_block_quant(rq, ex, rs, 128, eub, False)
+        oq, os_ = moe_fusion.fused_silu_mul_fp8_block_quant(ex, group_size=128, scale_ub=eub, narrow_silu_mul=False)
+        bit_diff = int((rq.view(torch.uint8) != oq.view(torch.uint8)).sum().item())
+        max_s_err = float((rs - os_).abs().max().item())
+        assert bit_diff == 0 and max_s_err < 1e-6, f"Edge case {ename} failed: bit_diff={bit_diff}, max_s_err={max_s_err}"
+    from vllm.model_executor.layers.quantization.utils.fp8_utils import silu_mul_per_token_group_quant_fp8_colmajor as _stock_cm
+    x_cm = (torch.randn((128, 1536), generator=g_edge) * 2.0).to(torch.bfloat16).to(DEVICE)
+    cm_aq, cm_as = _stock_cm(x_cm, use_ue8m0=False, group_size=128)
+    cm_bq, cm_bs = moe_fusion.fused_silu_mul_fp8_block_quant(x_cm, group_size=128, eps=1e-10, is_scale_transposed=True, min_scale=1e-10 / 448.0, narrow_silu_mul=True)
+    assert torch.equal(cm_aq.view(torch.uint8), cm_bq.view(torch.uint8)), "colmajor FP8 bit mismatch"
+    assert torch.equal(cm_as, cm_bs.T), "colmajor scale mismatch"
+    report["fused_silu_mul_fp8_block_quant"]["edge_cases_bit_exact"] = True
+    report["fused_silu_mul_fp8_block_quant"]["colmajor_bit_exact"] = True
+    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, edge_cases=0-bit-diff, colmajor=bit-exact, graph=bit-exact")
 
     # --- Kernel 3: fused_add_rmsnorm_fp8_group_quant ---
     max_s_rel3, min_q_cos3, min_res_cos3, min_bf16_cos3 = 0.0, 1.0, 1.0, 1.0

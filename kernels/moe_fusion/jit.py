@@ -41,6 +41,7 @@ def _ninja_content(
     name: str,
     sources: Sequence[Path],
     extra_musa_cflags: Sequence[str],
+    fast_math: bool = True,
 ) -> str:
     musa_inc = _musa_home() / "include"
     musa_lib = _musa_home() / "lib"
@@ -50,16 +51,19 @@ def _ninja_content(
         f"-I{musa_inc}",
         f"-I{_CSRC_DIR}",
     ]
+    fast_math_flags = (
+        ["-ffast-math", "-fmusa-flush-denormals-to-zero", "-fno-signed-zeros"]
+        if fast_math
+        else []
+    )
     musa_cflags = [
         "-std=c++17",
         "-fPIC",
         "-O3",
-        "-ffast-math",
+        *fast_math_flags,
         "--offload-arch=mp_31",
         "-D__MUSA_ARCH_LIST__=310",
         "-Wno-error=address-of-temporary",
-        "-fmusa-flush-denormals-to-zero",
-        "-fno-signed-zeros",
         "-mllvm", "-mtgpu-opt-level=1",
         "-mllvm", "-mtgpu-load-store-opt=1",
         "-mllvm", "-mtgpu-fold-global-ldst=1",
@@ -120,6 +124,7 @@ def load_moe_fusion_module(
     name: str,
     sources: tuple[str, ...],
     extra_musa_cflags: tuple[str, ...] = (),
+    fast_math: bool = True,
 ):
     src_paths = [(_CSRC_DIR / s).resolve() for s in sources]
     build_dir = _BUILD_ROOT / name
@@ -127,7 +132,7 @@ def load_moe_fusion_module(
     lock_path = build_dir / "build.lock"
     with FileLock(str(lock_path)):
         ninja_file = build_dir / "build.ninja"
-        _write_if_different(ninja_file, _ninja_content(name, src_paths, extra_musa_cflags))
+        _write_if_different(ninja_file, _ninja_content(name, src_paths, extra_musa_cflags, fast_math=fast_math))
         subprocess.run(
             ["ninja", "-C", str(build_dir)],
             check=True,

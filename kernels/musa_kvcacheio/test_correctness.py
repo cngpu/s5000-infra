@@ -278,8 +278,113 @@ def test_mode_c_48layer_race_free():
     print("  [PASS] 48-layer Scattered Async D2H Offload: ALL 48 layers torch.equal=True!")
 
 
+
+
+def test_concurrent_duplex_handlers():
+    from kernels.musa_kvcacheio import MusaKVOffloadingHandler
+    print("=== Test 4: Concurrent Bidirectional D2H + H2D Duplex Isolation ===")
+    torch.musa.set_device(0)
+    layers = 48
+    page_bytes = 8192
+    for n in (32, 128, 512):
+        pool_blocks = n * 2
+        rng = np.random.default_rng(1000 + n)
+        d_gpu, h_gpu = np.split(rng.permutation(pool_blocks).astype(np.int64), 2)
+        d_cpu, h_cpu = np.split(np.arange(pool_blocks, dtype=np.int64), 2)
+
+        rows = np.arange(layers)[:, None, None]
+        pages = np.arange(n)[None, :, None]
+        expected_d = (1 + (11 * rows + 7 * pages) % 63).astype(np.int8)
+        expected_h = (-127 + (13 * rows + 5 * pages) % 63).astype(np.int8)
+
+        cpu = torch.empty((layers, pool_blocks, page_bytes), dtype=torch.int8, pin_memory=True)
+        cpu_np = cpu.numpy()
+        cpu_np[:, n:] = expected_h
+        gpu_init = np.zeros(cpu.shape, dtype=np.int8)
+        gpu_init[:, d_gpu] = expected_d
+        gpu = torch.from_numpy(gpu_init).to("musa:0")
+        expected_h_gpu = torch.from_numpy(expected_h).to("musa:0")
+        h_gpu_t = torch.from_numpy(h_gpu).to("musa:0")
+
+        d2h = MusaKVOffloadingHandler(list(gpu.unbind()), list(cpu.unbind()), gpu_to_cpu=True, mode="staged")
+        h2d = MusaKVOffloadingHandler(list(gpu.unbind()), list(cpu.unbind()), gpu_to_cpu=False, mode="staged")
+        for it in range(8):
+            cpu_np[:, :n] = 0
+            gpu.index_fill_(1, h_gpu_t, 0)
+            torch.musa.synchronize()
+            if it % 2 == 0:
+                d2h.transfer_async(2 * it + 1, d_gpu, d_cpu)
+                h2d.transfer_async(2 * it + 2, h_cpu, h_gpu)
+            else:
+                h2d.transfer_async(2 * it + 2, h_cpu, h_gpu)
+                d2h.transfer_async(2 * it + 1, d_gpu, d_cpu)
+            d2h.wait({2 * it + 1})
+            h2d.wait({2 * it + 2})
+            d2h.get_finished()
+            h2d.get_finished()
+            assert bool(np.all(cpu_np[:, :n] == expected_d)), f"Duplex D2H corruption at n={n}, it={it}"
+            assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"Duplex H2D corruption at n={n}, it={it}"
+        d2h.shutdown()
+        h2d.shutdown()
+    print("  [PASS] MusaKVOffloadingHandler concurrent D2H+H2D duplex (32/128/512 pages x 48 layers): 0 corruptions!")
+
+    # Also test vLLM SingleDirectionOffloadingHandler patch under concurrent duplex
+    try:
+        from vllm.v1.kv_offload.base import CanonicalKVCacheRef, GPULoadStoreSpec
+        from vllm.v1.kv_offload.cpu.common import CPULoadStoreSpec
+        from vllm.v1.kv_offload.cpu.gpu_worker import SingleDirectionOffloadingHandler
+        from s5000_opt.vllm_patch import install_kv_offload_patch
+    except Exception as exc:
+        print(f"  [SKIP] vLLM SingleDirectionOffloadingHandler duplex test unavailable: {exc}")
+        return
+
+    install_kv_offload_patch(verbose=False)
+    n = 512
+    pool_blocks = n * 2
+    rng = np.random.default_rng(271828)
+    d_gpu, h_gpu = np.split(rng.permutation(pool_blocks).astype(np.int64), 2)
+    d_cpu, h_cpu = np.split(np.arange(pool_blocks, dtype=np.int64), 2)
+    rows = np.arange(layers)[:, None, None]
+    pages = np.arange(n)[None, :, None]
+    expected_d = (1 + (11 * rows + 7 * pages) % 63).astype(np.int8)
+    expected_h = (-127 + (13 * rows + 5 * pages) % 63).astype(np.int8)
+    cpu = torch.empty((layers, pool_blocks, page_bytes), dtype=torch.int8, pin_memory=True)
+    cpu_np = cpu.numpy()
+    cpu_np[:, n:] = expected_h
+    gpu_init = np.zeros(cpu.shape, dtype=np.int8)
+    gpu_init[:, d_gpu] = expected_d
+    gpu = torch.from_numpy(gpu_init).to("musa:0")
+    expected_h_gpu = torch.from_numpy(expected_h).to("musa:0")
+    h_gpu_t = torch.from_numpy(h_gpu).to("musa:0")
+    refs = [[CanonicalKVCacheRef(tensor_idx=i, page_size_bytes=page_bytes) for i in range(layers)]]
+    d2h = SingleDirectionOffloadingHandler(list(gpu.unbind()), list(cpu.unbind()), 1, refs, gpu_to_cpu=True)
+    h2d = SingleDirectionOffloadingHandler(list(gpu.unbind()), list(cpu.unbind()), 1, refs, gpu_to_cpu=False)
+    d_spec = (GPULoadStoreSpec(block_ids=d_gpu, group_sizes=(n,), block_indices=(0,)), CPULoadStoreSpec(block_ids=d_cpu))
+    h_spec = (CPULoadStoreSpec(block_ids=h_cpu), GPULoadStoreSpec(block_ids=h_gpu, group_sizes=(n,), block_indices=(0,)))
+    for it in range(12):
+        cpu_np[:, :n] = 0
+        gpu.index_fill_(1, h_gpu_t, 0)
+        torch.musa.synchronize()
+        if it % 2 == 0:
+            assert d2h.transfer_async(2 * it + 1, d_spec)
+            assert h2d.transfer_async(2 * it + 2, h_spec)
+        else:
+            assert h2d.transfer_async(2 * it + 2, h_spec)
+            assert d2h.transfer_async(2 * it + 1, d_spec)
+        d2h.wait({2 * it + 1})
+        h2d.wait({2 * it + 2})
+        d2h.get_finished()
+        h2d.get_finished()
+        assert bool(np.all(cpu_np[:, :n] == expected_d)), f"vLLM duplex D2H corruption at it={it}"
+        assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"vLLM duplex H2D corruption at it={it}"
+    d2h.shutdown()
+    h2d.shutdown()
+    print("  [PASS] vLLM SingleDirectionOffloadingHandler concurrent duplex (512 pages x 48 layers x 12 iters): 0 corruptions!")
+
+
 if __name__ == "__main__":
     test_mode_a_and_b()
     test_strided_and_adapters()
     test_mode_c_48layer_race_free()
+    test_concurrent_duplex_handlers()
     print("\nALL CORRECTNESS & RACE-FREEDOM TESTS PASSED 100%!")

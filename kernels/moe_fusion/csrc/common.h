@@ -86,10 +86,9 @@ __device__ __forceinline__ float fast_rsqrt(float x) {
 #endif
 }
 
-// Fast SiLU in FP32
+// Exact cancellation-free SiLU in FP32 (avoids 1 + tanh(x/2) cancellation for x < 0)
 __device__ __forceinline__ float fast_silu(float x) {
-  const float half_x = 0.5f * x;
-  return half_x * (1.0f + tanhf(half_x));
+  return x * (1.0f / (1.0f + expf(-x)));
 }
 
 // Type conversion helpers
@@ -216,6 +215,17 @@ __device__ __forceinline__ uint64_t pack_fp8x8(const float vals[8], float inv_sc
                                 vals[2] * inv_scale, vals[3] * inv_scale);
   const float4 f1 = make_float4(vals[4] * inv_scale, vals[5] * inv_scale,
                                 vals[6] * inv_scale, vals[7] * inv_scale);
+  const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
+  const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
+  return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);
+}
+
+// Exact-division FP8 E4M3 packing matching vllm::ScaledQuant<fp8_e4m3fn, false> (x / scale)
+__device__ __forceinline__ uint64_t pack_fp8x8_div(const float vals[8], float scale) {
+  const float4 f0 = make_float4(vals[0] / scale, vals[1] / scale,
+                                vals[2] / scale, vals[3] / scale);
+  const float4 f1 = make_float4(vals[4] / scale, vals[5] / scale,
+                                vals[6] / scale, vals[7] / scale);
   const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
   const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
   return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);
