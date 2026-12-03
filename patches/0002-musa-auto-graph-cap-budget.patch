@@ -1,32 +1,76 @@
+diff --git a/vllm_musa/platform.py b/vllm_musa/platform.py
+index bd2dcd2..e770e21 100644
 --- a/vllm_musa/platform.py
 +++ b/vllm_musa/platform.py
-@@ -480,6 +480,31 @@ class MusaPlatform(Platform):
-                         _comp.cudagraph_capture_sizes,
-                         _block,
-                     )
-+
+@@ -418,6 +418,71 @@ class MUSAPlatformBase(Platform):
+                 "to preserve the MUSA decode pointwise layout"
+             )
+ 
 +        # Prevent torchada live graph-exec cap (~1900) thrashing on deep models
-+        # (>= 37 layers) when users rely on default 51 piecewise capture sizes.
-+        _comp_cfg = getattr(vllm_config, "compilation_config", None)
-+        _model_cfg = getattr(vllm_config, "model_config", None)
++        # (>= 37 layers) before CompilationConfig populates default 51 piecewise sizes.
++        _spec_cfg = getattr(vllm_config, "speculative_config", None)
++        _use_dflash = getattr(_spec_cfg, "use_dflash", None) if _spec_cfg is not None else None
++        _is_dflash = bool(
++            _spec_cfg is not None
++            and (_use_dflash() if callable(_use_dflash) else getattr(_spec_cfg, "method", None) == "dflash")
++        )
 +        if (
-+            _comp_cfg is not None
-+            and _model_cfg is not None
-+            and not getattr(_comp_cfg, "cudagraph_capture_sizes", None)
++            not _is_dflash
++            and getattr(compilation_config, "cudagraph_capture_sizes", None) is None
++            and getattr(compilation_config, "cudagraph_mode", None) is None
++            and vllm_config.model_config is not None
 +        ):
 +            import os as _gc_os
++
 +            if _gc_os.environ.get("VLLM_MUSA_AUTO_GRAPH_BUDGET", "1") != "0":
 +                from vllm.config import CUDAGraphMode as _CGM
-+                _hf_cfg = getattr(_model_cfg, "hf_config", None)
-+                _nlayers = int(getattr(_hf_cfg, "num_hidden_layers", 32) or 32)
-+                _safe_cap = int(_gc_os.environ.get("VLLM_MUSA_GRAPH_CAP", "1750"))
-+                _ladder = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 256, 512]
-+                if _nlayers * 51 + 51 > _safe_cap:
-+                    _comp_cfg.cudagraph_mode = _CGM.FULL_DECODE_ONLY
-+                    _comp_cfg.cudagraph_capture_sizes = _ladder
-+                    _comp_cfg.max_cudagraph_capture_size = _ladder[-1]
++
++                _hf_cfg = getattr(vllm_config.model_config, "hf_config", None)
++                _txt_cfg = getattr(_hf_cfg, "text_config", None)
++                _nlayers = int(
++                    getattr(_hf_cfg, "num_hidden_layers", None)
++                    or getattr(_txt_cfg, "num_hidden_layers", None)
++                    or 32
++                )
++                _safe_cap = max(1, int(_gc_os.environ.get("VLLM_MUSA_GRAPH_CAP", "1750")))
++                _max_seqs = max(
++                    1,
++                    int(
++                        getattr(
++                            getattr(vllm_config, "scheduler_config", None),
++                            "max_num_seqs",
++                            512,
++                        )
++                        or 512
++                    ),
++                )
++                if (_nlayers + 1) * 51 > _safe_cap:
++                    _base_ladder = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512]
++                    _ladder = [s for s in _base_ladder if s <= _max_seqs] or [1]
++                    if len(_ladder) > _safe_cap:
++                        if _safe_cap == 1:
++                            _ladder = [_ladder[0]]
++                        else:
++                            _idxs = sorted(
++                                {0, len(_ladder) - 1}
++                                | {
++                                    int(round(i * (len(_ladder) - 1) / (_safe_cap - 1)))
++                                    for i in range(_safe_cap)
++                                }
++                            )
++                            _ladder = [_ladder[i] for i in _idxs][:_safe_cap]
++                    compilation_config.cudagraph_mode = _CGM.FULL_DECODE_ONLY
++                    compilation_config.cudagraph_capture_sizes = _ladder
++                    compilation_config.max_cudagraph_capture_size = _ladder[-1]
 +                    logger.info(
-+                        "MUSA auto graph-cap budget active (layers=%d, cap=%d): "
++                        "MUSA auto graph-cap budget active (layers=%d, cap=%d, max_seqs=%d): "
 +                        "mode=FULL_DECODE_ONLY, capture_sizes=%s",
-+                        _nlayers, _safe_cap, _ladder,
++                        _nlayers,
++                        _safe_cap,
++                        _max_seqs,
++                        _ladder,
 +                    )
++
+     @classmethod
+     def check_and_update_config(cls, vllm_config: "VllmConfig") -> None:
+         # when dflash spec-decode is active, coerce the draft-loop
