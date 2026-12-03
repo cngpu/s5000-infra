@@ -98,9 +98,10 @@ def main():
         torch.musa.empty_cache()
 
     if rank == 0:
-        with open(str(Path(__file__).resolve().parents[2] / "results/track3_ep8_fullnode.json"), "w") as f:
+        out_path = Path(__file__).resolve().parents[2] / "results/track3_ep8_fullnode.json"
+        with open(str(out_path), "w") as f:
             json.dump(results, f, indent=2)
-        print("\nSaved 8-GPU EP8 benchmark to /workspace/s5000-infer-opt/results/track3_ep8_fullnode.json")
+        print(f"\nSaved 8-GPU EP8 benchmark to {out_path}")
     dist.destroy_process_group()
 
 if __name__ == "__main__":

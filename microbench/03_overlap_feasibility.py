@@ -203,7 +203,7 @@ def main():
     if rank == 0:
         with open(str(Path(__file__).resolve().parents[1] / "results/03_overlap_feasibility.json"), "w") as f:
             json.dump(results, f, indent=2)
-        print("\nSaved results to /workspace/s5000-infer-opt/results/03_overlap_feasibility.json")
+        print("\nSaved results to results/03_overlap_feasibility.json")
     dist.destroy_process_group()
 
 if __name__ == "__main__":

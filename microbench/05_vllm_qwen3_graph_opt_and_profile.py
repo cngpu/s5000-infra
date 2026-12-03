@@ -5,23 +5,23 @@ from vllm import LLM, SamplingParams
 from vllm.config import CompilationConfig, ProfilerConfig
 
 def main():
-    model_path = "/tmp/test_qwen3_meta"
+    model_path = os.environ.get("S5000_MODEL_PATH", "/tmp/test_qwen3_meta")
     prof_dir = str(Path(__file__).resolve().parents[1] / "results/vllm_qwen3_tp8_mupti")
     os.makedirs(prof_dir, exist_ok=True)
 
     # MUSA-aware graph budget: 48 layers x 12 piecewise + 12 full = 588 << 1900 cap!
-    # Also enable fuse_allreduce_rms!
     capture_sizes = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 256, 512]
+    fuse_ar_rms = os.environ.get("S5000_FUSE_AR_RMS", "0") == "1"
     comp_cfg = CompilationConfig(
         cudagraph_capture_sizes=capture_sizes,
-        pass_config={"fuse_norm_quant": True, "fuse_act_quant": True, "fuse_allreduce_rms": False},
+        pass_config={"fuse_norm_quant": True, "fuse_act_quant": True, "fuse_allreduce_rms": fuse_ar_rms},
     )
     prof_cfg = ProfilerConfig(
         profiler="torch",
         torch_profiler_dir=prof_dir,
     )
 
-    print(f"=== Initializing Optimized vLLM-MUSA (capture_sizes={capture_sizes}, fuse_allreduce_rms=True) ===")
+    print(f"=== Initializing Optimized vLLM-MUSA (capture_sizes={capture_sizes}, fuse_allreduce_rms={fuse_ar_rms}) ===")
     t0 = time.perf_counter()
     llm = LLM(
         model=model_path,

@@ -72,7 +72,7 @@ def main():
     if rank == 0:
         with open(str(Path(__file__).resolve().parents[1] / "results/06_car_vs_mccl_crossover.json"), "w") as f:
             json.dump(rows, f, indent=2)
-        print("\nSaved to /workspace/s5000-infer-opt/results/06_car_vs_mccl_crossover.json")
+        print("\nSaved to results/06_car_vs_mccl_crossover.json")
 
     dist.destroy_process_group()
 

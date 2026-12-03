@@ -4,7 +4,12 @@ __pycache__/
 *.so
 *.o
 *.a
+*.mudmp
+core*
 build/
+dist/
+*.egg-info/
+.pytest_cache/
 .build_cache/
 *.pt.trace.json.gz
 third_party/MT-DeepEP/
