@@ -31,7 +31,18 @@ DIR_D2D = 2
 
 
 class StagingPool:
-    """Per-device reusable GPU + Pinned Host staging buffers (zero per-call allocation)."""
+    """Thread-safe, stream-synchronized per-device GPU + Pinned Host staging buffer.
+
+    Safe to share across concurrent MUSA streams and host threads:
+      - `lease(stream)` acquires an internal lock during host enqueue, inserts an
+        asynchronous GPU-side `stream.wait_event(last_done_event)` barrier whenever
+        the stream changes (preventing concurrent D2H/H2D corruption without stalling
+        the host), and records a completion event on exit.
+      - Buffer growth synchronizes any in-flight event before replacing the backing
+        tensor.
+      - For full bidirectional D2H + H2D overlap without serialization, use separate
+        `StagingPool` instances per direction or `StagingSlotPool`.
+    """
 
     def __init__(
         self,
@@ -44,10 +55,20 @@ class StagingPool:
         self._host_buf: Optional[torch.Tensor] = None
         self.gpu_staging_bytes = gpu_staging_bytes
         self.host_staging_bytes = host_staging_bytes
+        self._lock = threading.Lock()
+        self._done_event: Optional[torch.musa.Event] = None
+        self._last_stream: Optional[torch.musa.Stream] = None
+        self._last_stream_ptr: int = 0
+
+    def _sync_before_realloc(self) -> None:
+        if self._done_event is not None and not self._done_event.query():
+            self._done_event.synchronize()
 
     def get_gpu_buf(self, min_bytes: int = 0) -> torch.Tensor:
         need = max(self.gpu_staging_bytes, min_bytes)
         if self._gpu_buf is None or self._gpu_buf.numel() < need:
+            if self._gpu_buf is not None:
+                self._sync_before_realloc()
             self._gpu_buf = torch.empty((need,), dtype=torch.uint8, device=self.device)
             self.gpu_staging_bytes = need
         return self._gpu_buf
@@ -55,13 +76,41 @@ class StagingPool:
     def get_host_buf(self, min_bytes: int = 0) -> torch.Tensor:
         need = max(self.host_staging_bytes, min_bytes)
         if self._host_buf is None or self._host_buf.numel() < need:
+            if self._host_buf is not None:
+                self._sync_before_realloc()
             self._host_buf = torch.empty((need,), dtype=torch.uint8, pin_memory=True)
             self.host_staging_bytes = need
         return self._host_buf
 
+    @contextmanager
+    def lease(self, stream: Optional[torch.musa.Stream] = None):
+        cur_stream = stream if stream is not None else torch.musa.current_stream(self.device)
+        cur_ptr = int(cur_stream.musa_stream)
+        with self._lock:
+            if (
+                self._done_event is not None
+                and self._last_stream_ptr != cur_ptr
+                and not self._done_event.query()
+            ):
+                cur_stream.wait_event(self._done_event)
+            try:
+                yield self
+            finally:
+                ev = torch.musa.Event(enable_timing=False)
+                ev.record(cur_stream)
+                self._done_event = ev
+                self._last_stream = cur_stream
+                self._last_stream_ptr = cur_ptr
+
     def release(self) -> None:
-        self._gpu_buf = None
-        self._host_buf = None
+        with self._lock:
+            if self._done_event is not None:
+                self._done_event.synchronize()
+            self._gpu_buf = None
+            self._host_buf = None
+            self._done_event = None
+            self._last_stream = None
+            self._last_stream_ptr = 0
 
 
 class StagingSlotPool:
@@ -99,6 +148,7 @@ class StagingSlotPool:
             for _ in range(num_slots)
         ]
         self._done_events: List[Optional[torch.musa.Event]] = [None] * num_slots
+        self._last_streams: List[Optional[torch.musa.Stream]] = [None] * num_slots
         self._last_stream_ptr: List[int] = [0] * num_slots
         self._in_use: List[bool] = [False] * num_slots
         self._rr_cursor: int = 0
@@ -118,6 +168,7 @@ class StagingSlotPool:
                         ev = self._done_events[i]
                         if ev is None or ev.query():
                             self._in_use[i] = True
+                            self._last_streams[i] = cur_stream
                             return i, self._slots[i], cur_stream
 
                 # 2. Any completely idle slot (zero cross-stream wait, full overlap)
@@ -126,6 +177,7 @@ class StagingSlotPool:
                         ev = self._done_events[i]
                         if ev is None or ev.query():
                             self._in_use[i] = True
+                            self._last_streams[i] = cur_stream
                             self._last_stream_ptr[i] = cur_ptr
                             return i, self._slots[i], cur_stream
 
@@ -133,6 +185,7 @@ class StagingSlotPool:
                 for i in range(self.num_slots):
                     if not self._in_use[i] and self._last_stream_ptr[i] == cur_ptr:
                         self._in_use[i] = True
+                        self._last_streams[i] = cur_stream
                         return i, self._slots[i], cur_stream
 
                 # 4. All slots busy on other streams -> pick next non-host-active slot
@@ -145,6 +198,7 @@ class StagingSlotPool:
                         if ev is not None:
                             cur_stream.wait_event(ev)
                         self._in_use[idx] = True
+                        self._last_streams[idx] = cur_stream
                         self._last_stream_ptr[idx] = cur_ptr
                         return idx, self._slots[idx], cur_stream
 
@@ -156,6 +210,9 @@ class StagingSlotPool:
         ev.record(cur_stream)
         with self._cond:
             self._done_events[slot_idx] = ev
+            self._slots[slot_idx]._done_event = ev
+            self._slots[slot_idx]._last_stream = cur_stream
+            self._slots[slot_idx]._last_stream_ptr = int(cur_stream.musa_stream)
             self._in_use[slot_idx] = False
             self._cond.notify()
 
@@ -175,6 +232,7 @@ class StagingSlotPool:
             for slot in self._slots:
                 slot.release()
             self._done_events = [None] * self.num_slots
+            self._last_streams = [None] * self.num_slots
             self._last_stream_ptr = [0] * self.num_slots
 
 
@@ -394,11 +452,9 @@ def transfer_kv_pages_staged(
         )
         check_musa_err(err, "transfer_kv_pages_staged")
 
-    if staging_pool is not None:
-        _run_with_pool(staging_pool)
-    else:
-        with get_staging_slot_pool(dev_idx).lease(stream=stream) as slot_pool:
-            _run_with_pool(slot_pool)
+    pool_ctx = staging_pool if staging_pool is not None else get_staging_slot_pool(dev_idx)
+    with pool_ctx.lease(stream=stream) as active_pool:
+        _run_with_pool(active_pool)
 
 
 def gpu_gather_kv_pages(

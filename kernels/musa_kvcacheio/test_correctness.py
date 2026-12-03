@@ -399,6 +399,67 @@ def test_concurrent_duplex_handlers():
             assert bool((gpu6[:, gpu_splits[k]] == exp6[k]).all().item()), f"6-stream H2D corruption at k={k}"
     print("  [PASS] Direct transfer_kv_all_layer concurrent duplex (32/128/512 pages + 6-stream oversubscription): 0 corruptions!")
 
+    # Explicit shared StagingPool concurrent duplex test (passing the SAME StagingPool
+    # instance to concurrent D2H + H2D streams & handlers — must serialize safely on GPU!)
+    for pool_label, shared_pool in [
+        ("explicit StagingPool()", kvio.StagingPool(device=0)),
+        ("global get_staging_pool(0)", kvio.get_staging_pool(0)),
+        ("small growing StagingPool(1MB)", kvio.StagingPool(device=0, gpu_staging_bytes=1 * 1024 * 1024, host_staging_bytes=1 * 1024 * 1024)),
+    ]:
+        n = 512
+        pool_blocks = n * 2
+        rng = np.random.default_rng(314159)
+        d_gpu, h_gpu = np.split(rng.permutation(pool_blocks).astype(np.int64), 2)
+        d_cpu, h_cpu = np.split(np.arange(pool_blocks, dtype=np.int64), 2)
+        rows = np.arange(layers)[:, None, None]
+        pages = np.arange(n)[None, :, None]
+        expected_d = (1 + (11 * rows + 7 * pages) % 63).astype(np.int8)
+        expected_h = (-127 + (13 * rows + 5 * pages) % 63).astype(np.int8)
+        cpu = torch.empty((layers, pool_blocks, page_bytes), dtype=torch.int8, pin_memory=True)
+        cpu_np = cpu.numpy()
+        cpu_np[:, n:] = expected_h
+        gpu_init = np.zeros(cpu.shape, dtype=np.int8)
+        gpu_init[:, d_gpu] = expected_d
+        gpu = torch.from_numpy(gpu_init).to("musa:0")
+        expected_h_gpu = torch.from_numpy(expected_h).to("musa:0")
+        h_gpu_t = torch.from_numpy(h_gpu).to("musa:0")
+        gpu_list = list(gpu.unbind())
+        cpu_list = list(cpu.unbind())
+        for it in range(8):
+            cpu_np[:, :n] = 0
+            gpu.index_fill_(1, h_gpu_t, 0)
+            torch.musa.synchronize()
+            if it % 2 == 0:
+                kvio.transfer_kv_all_layer(gpu_list, cpu_list, d_gpu, d_cpu, io_backend="staged", stream=s_d2h, staging_pool=shared_pool)
+                kvio.transfer_kv_all_layer(cpu_list, gpu_list, h_cpu, h_gpu, io_backend="staged", stream=s_h2d, staging_pool=shared_pool)
+            else:
+                kvio.transfer_kv_all_layer(cpu_list, gpu_list, h_cpu, h_gpu, io_backend="staged", stream=s_h2d, staging_pool=shared_pool)
+                kvio.transfer_kv_all_layer(gpu_list, cpu_list, d_gpu, d_cpu, io_backend="staged", stream=s_d2h, staging_pool=shared_pool)
+            s_d2h.synchronize()
+            s_h2d.synchronize()
+            assert bool(np.all(cpu_np[:, :n] == expected_d)), f"Shared {pool_label} D2H corruption at it={it}"
+            assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"Shared {pool_label} H2D corruption at it={it}"
+        # Also test two MusaKVOffloadingHandler instances explicitly sharing the same StagingPool
+        d2h_sh = MusaKVOffloadingHandler(gpu_list, cpu_list, gpu_to_cpu=True, mode="staged", staging_pool=shared_pool)
+        h2d_sh = MusaKVOffloadingHandler(gpu_list, cpu_list, gpu_to_cpu=False, mode="staged", staging_pool=shared_pool)
+        for it in range(4):
+            cpu_np[:, :n] = 0
+            gpu.index_fill_(1, h_gpu_t, 0)
+            torch.musa.synchronize()
+            d2h_sh.transfer_async(2 * it + 1, d_gpu, d_cpu)
+            h2d_sh.transfer_async(2 * it + 2, h_cpu, h_gpu)
+            d2h_sh.wait({2 * it + 1})
+            h2d_sh.wait({2 * it + 2})
+            d2h_sh.get_finished()
+            h2d_sh.get_finished()
+            assert bool(np.all(cpu_np[:, :n] == expected_d)), f"Shared-pool handler D2H corruption ({pool_label}) it={it}"
+            assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"Shared-pool handler H2D corruption ({pool_label}) it={it}"
+        d2h_sh.shutdown()
+        h2d_sh.shutdown()
+        if pool_label != "global get_staging_pool(0)":
+            shared_pool.release()
+    print("  [PASS] Explicit shared StagingPool concurrent D2H+H2D duplex (direct + handler + growing pool): 0 corruptions!")
+
     # Also test vLLM SingleDirectionOffloadingHandler patch under concurrent duplex
     try:
         from vllm.v1.kv_offload.base import CanonicalKVCacheRef, GPULoadStoreSpec

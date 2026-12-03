@@ -358,7 +358,7 @@ def install(verbose: bool = False) -> bool:
                     eps=eps,
                     is_scale_transposed=True,
                     scale_ue8m0=False,
-                    min_scale=eps / 448.0,
+                    min_scale=None,
                     narrow_silu_mul=True,
                 )
                 return out_q, out_s.t()

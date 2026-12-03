@@ -41,12 +41,12 @@ FP8_E4M3_MIN_SCALING_FACTOR = 1.0 / (448.0 * 512.0)
 
 @functools.lru_cache(maxsize=1)
 def _silu_fp8_mod():
-    # Compile without -ffast-math so expf(-gate), scale division, and FP8 rounding
-    # match stock vLLM C++ / Triton bit-for-bit across extreme and tiny activations.
+    # Compile without -ffast-math / -fno-signed-zeros so expf(-gate), scale rounding,
+    # signed zero propagation, and FP8 saturation match stock vLLM C++ / Triton bit-for-bit.
     return load_moe_fusion_module(
         "silu_mul_fp8_quant",
         ("fused_silu_mul_fp8_quant.mu",),
-        fast_math=True,
+        fast_math=False,
     )
 
 
@@ -120,7 +120,9 @@ def fused_silu_mul_fp8_block_quant(
     has_ub = scale_ub is not None
     ub_arg = scale_ub if has_ub else _dummy_tensor(input.device, torch.float32).view(-1)
     if min_scale is None:
-        min_scale = (eps / 448.0) if narrow_silu_mul else max(FP8_E4M3_MIN_SCALING_FACTOR, eps / 448.0)
+        min_scale_eff = 0.0 if narrow_silu_mul else max(FP8_E4M3_MIN_SCALING_FACTOR, eps / 448.0)
+    else:
+        min_scale_eff = float(min_scale)
     _silu_fp8_mod().fused_silu_mul_fp8_block_quant(
         input,
         out_q,
@@ -128,7 +130,8 @@ def fused_silu_mul_fp8_block_quant(
         ub_arg,
         bool(has_ub),
         int(group_size),
-        float(min_scale),
+        float(eps),
+        float(min_scale_eff),
         bool(is_scale_transposed),
         bool(scale_ue8m0),
         bool(narrow_silu_mul),

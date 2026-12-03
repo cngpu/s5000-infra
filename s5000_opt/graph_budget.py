@@ -14,6 +14,32 @@ MUSA_SAFE_GRAPH_CAP = 1750
 DEFAULT_GEOMETRIC_LADDER = [1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512]
 
 
+def estimate_musa_graphs(
+    cudagraph_mode: str,
+    num_hidden_layers: int,
+    num_capture_sizes: int,
+) -> int:
+    """Estimate live MUSA graph executables for a given capture plan."""
+    if cudagraph_mode == "FULL_DECODE_ONLY":
+        return num_capture_sizes
+    if cudagraph_mode == "FULL_AND_PIECEWISE":
+        return (num_hidden_layers + 1) * num_capture_sizes
+    raise ValueError(f"Unsupported cudagraph_mode: {cudagraph_mode!r}")
+
+
+def _subsample_ladder(ladder: List[int], max_sizes: int) -> List[int]:
+    if len(ladder) <= max_sizes:
+        return list(ladder)
+    if max_sizes == 1:
+        return [ladder[0]]
+    # Keep endpoints and evenly subsample geometric ladder
+    indices = sorted({0, len(ladder) - 1} | {
+        int(round(i * (len(ladder) - 1) / (max_sizes - 1)))
+        for i in range(max_sizes)
+    })
+    return [ladder[i] for i in indices][:max_sizes]
+
+
 def plan_musa_cudagraph_config(
     num_hidden_layers: int,
     max_num_seqs: int = 512,
@@ -21,6 +47,10 @@ def plan_musa_cudagraph_config(
     safe_cap: int = MUSA_SAFE_GRAPH_CAP,
 ) -> Tuple[str, List[int]]:
     """Compute a rotation-free (cudagraph_mode, capture_sizes) plan for MTT S5000.
+
+    Always guarantees `estimate_musa_graphs(mode, num_hidden_layers, len(sizes)) <= safe_cap`.
+    If `prefer_full_decode_only=False` but `safe_cap < num_hidden_layers + 1` (so even one
+    piecewise capture size would exceed `safe_cap`), falls back to `FULL_DECODE_ONLY`.
 
     Returns:
         (cudagraph_mode_name, capture_sizes)
@@ -39,18 +69,13 @@ def plan_musa_cudagraph_config(
     if prefer_full_decode_only:
         # FULL_DECODE_ONLY creates 1 graph per capture size (total <= 15 << 1900),
         # avoids piecewise fragmentation, and keeps MUSA native C++ RMSNorm/FP8 ops active.
-        return "FULL_DECODE_ONLY", ladder[:safe_cap]
+        return "FULL_DECODE_ONLY", _subsample_ladder(ladder, safe_cap)
 
     # Under FULL_AND_PIECEWISE, total live graphs ~= (num_layers + 1) * len(sizes).
-    max_sizes = max(1, safe_cap // max(1, num_hidden_layers + 1))
-    if len(ladder) > max_sizes:
-        if max_sizes == 1:
-            ladder = [ladder[0]]
-        else:
-            # Keep endpoints and evenly subsample geometric ladder
-            indices = sorted({0, len(ladder) - 1} | {
-                int(round(i * (len(ladder) - 1) / (max_sizes - 1)))
-                for i in range(max_sizes)
-            })
-            ladder = [ladder[i] for i in indices][:max_sizes]
-    return "FULL_AND_PIECEWISE", ladder
+    max_sizes = safe_cap // (num_hidden_layers + 1)
+    if max_sizes < 1:
+        # Even a single FULL_AND_PIECEWISE size would exceed safe_cap; fall back to
+        # FULL_DECODE_ONLY (1 graph per size) so the budget is strictly respected.
+        return "FULL_DECODE_ONLY", _subsample_ladder(ladder, safe_cap)
+
+    return "FULL_AND_PIECEWISE", _subsample_ladder(ladder, max_sizes)

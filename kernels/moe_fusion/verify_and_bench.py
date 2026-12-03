@@ -177,31 +177,59 @@ def verify_all() -> dict:
     from vllm.model_executor.layers.quantization.utils.fp8_utils import silu_mul_per_token_group_quant_fp8_colmajor as _stock_cm
     x_cm = (torch.randn((128, 1536), generator=g_edge) * 2.0).to(torch.bfloat16).to(DEVICE)
     cm_aq, cm_as = _stock_cm(x_cm, use_ue8m0=False, group_size=128)
-    cm_bq, cm_bs = moe_fusion.fused_silu_mul_fp8_block_quant(x_cm, group_size=128, eps=1e-10, is_scale_transposed=True, min_scale=1e-10 / 448.0, narrow_silu_mul=True)
+    cm_bq, cm_bs = moe_fusion.fused_silu_mul_fp8_block_quant(x_cm, group_size=128, eps=1e-10, is_scale_transposed=True, narrow_silu_mul=True)
     assert torch.equal(cm_aq.view(torch.uint8), cm_bq.view(torch.uint8)), "colmajor FP8 bit mismatch"
-    assert torch.equal(cm_as, cm_bs.T), "colmajor scale mismatch"
-    # Extreme finite BF16 Cartesian product (0 NaNs and bit-exact vs stock _C)
+    assert torch.equal(cm_as.contiguous().view(torch.int32), cm_bs.T.contiguous().view(torch.int32)), "colmajor scale mismatch"
+    # Exhaustive extreme finite BF16/FP16 + all 65,280 finite BF16 patterns (0 NaNs and bit-exact vs BOTH _C and Triton colmajor!)
     bf16_max = torch.finfo(torch.bfloat16).max
-    ext_vals = [-bf16_max, -1e20, -200.0, -89.0, -10.0, -0.0, 0.0, 10.0, 89.0, 200.0, 1e20, bf16_max]
-    ext_pairs = [(gv, uv) for gv in ext_vals for uv in ext_vals]
-    ext_g = torch.zeros((len(ext_pairs), 128), dtype=torch.bfloat16)
-    ext_u = torch.zeros((len(ext_pairs), 128), dtype=torch.bfloat16)
+    ext_vals = [-bf16_max, -1e20, -200.0, -89.0, -10.0, -1e-40, -0.0, 0.0, 1e-40, 10.0, 89.0, 200.0, 1e20, bf16_max]
+    ext_pairs = [(gv, uv) for gv in ext_vals for uv in ext_vals]  # 196 pairs
+    ext_x = torch.zeros((256, 256), dtype=torch.bfloat16, device=DEVICE)
     for idx, (gv, uv) in enumerate(ext_pairs):
-        ext_g[idx, 0] = gv
-        ext_u[idx, 0] = uv
-    ext_x = torch.cat([ext_g, ext_u], dim=1).to(DEVICE)
-    ext_rq = torch.empty((len(ext_pairs), 128), device=DEVICE, dtype=torch.float8_e4m3fn)
-    ext_rs = torch.empty((len(ext_pairs), 1), device=DEVICE, dtype=torch.float32)
-    torch.ops._C.silu_and_mul_per_block_quant(ext_rq, ext_x, ext_rs, 128, None, False)
-    ext_oq, ext_os = moe_fusion.fused_silu_mul_fp8_block_quant(ext_x, group_size=128, narrow_silu_mul=False)
-    assert not torch.isnan(ext_oq.float()).any(), "NaN produced on extreme finite BF16 input!"
-    assert not torch.isnan(ext_os).any(), "NaN scale produced on extreme finite BF16 input!"
-    assert torch.equal(ext_rq.view(torch.uint8), ext_oq.view(torch.uint8)), "Extreme finite BF16 FP8 mismatch vs _C!"
-    assert torch.equal(ext_rs, ext_os), "Extreme finite BF16 scale mismatch vs _C!"
+        ext_x[idx, :128] = gv
+        ext_x[idx, 128:] = uv
+    all_u16 = torch.arange(65536, dtype=torch.int32).to(torch.uint16)
+    finite_bf16 = all_u16.view(torch.bfloat16)[torch.isfinite(all_u16.view(torch.bfloat16))].to(DEVICE)
+    f512 = torch.cat([finite_bf16, torch.zeros(512 * 128 - finite_bf16.numel(), dtype=torch.bfloat16, device=DEVICE)]).view(512, 128)
+    x_wide = torch.cat([
+        finite_bf16[torch.randint(0, finite_bf16.numel(), (128, 768), generator=g_edge).to(DEVICE)],
+        finite_bf16[torch.randint(0, finite_bf16.numel(), (128, 768), generator=g_edge).to(DEVICE)],
+    ], dim=1).contiguous()
+    fp16_max = torch.finfo(torch.float16).max
+    ext16_vals = [-fp16_max, -1e4, -200.0, -10.0, -1e-7, -0.0, 0.0, 1e-7, 10.0, 200.0, 1e4, fp16_max]
+    ext16_pairs = [(gv, uv) for gv in ext16_vals for uv in ext16_vals]
+    ext16_x = torch.zeros((256, 256), dtype=torch.float16, device=DEVICE)
+    for idx, (gv, uv) in enumerate(ext16_pairs):
+        ext16_x[idx, :128] = gv
+        ext16_x[idx, 128:] = uv
+    for sname, sx in [
+        ("196_extreme_bf16", ext_x),
+        ("all_65280_bf16_u1", torch.cat([f512, torch.ones_like(f512)], dim=1).contiguous()),
+        ("all_65280_bf16_self", torch.cat([f512, f512], dim=1).contiguous()),
+        ("rand_wide_128x1536", x_wide),
+        ("144_extreme_fp16", ext16_x),
+    ]:
+        rq = torch.empty((sx.shape[0], sx.shape[1] // 2), device=DEVICE, dtype=torch.float8_e4m3fn)
+        rs = torch.empty((sx.shape[0], sx.shape[1] // 256), device=DEVICE, dtype=torch.float32)
+        torch.ops._C.silu_and_mul_per_block_quant(rq, sx, rs, 128, None, False)
+        oq, os_ = moe_fusion.fused_silu_mul_fp8_block_quant(sx, group_size=128, narrow_silu_mul=False)
+        assert not torch.isnan(oq.float()).any() and not torch.isnan(os_).any(), f"NaN in _C path on {sname}"
+        assert torch.equal(rq.view(torch.uint8), oq.view(torch.uint8)), f"_C FP8 mismatch on {sname}"
+        assert torch.equal(rs.view(torch.int32), os_.view(torch.int32)), f"_C scale mismatch on {sname}"
+
+        for ue in (False, True):
+            crq, crs = _stock_cm(sx, use_ue8m0=ue, eps=1e-10, group_size=128)
+            coq, cos_ = moe_fusion.fused_silu_mul_fp8_block_quant(
+                sx, group_size=128, eps=1e-10, is_scale_transposed=True, scale_ue8m0=ue, narrow_silu_mul=True
+            )
+            assert not torch.isnan(coq.float()).any() and not torch.isnan(cos_).any(), f"NaN in colmajor(ue8m0={ue}) on {sname}"
+            assert torch.equal(crq.view(torch.uint8), coq.view(torch.uint8)), f"colmajor(ue8m0={ue}) FP8 mismatch on {sname}"
+            assert torch.equal(crs.contiguous().view(torch.int32), cos_.T.contiguous().view(torch.int32)), f"colmajor(ue8m0={ue}) scale mismatch on {sname}"
     report["fused_silu_mul_fp8_block_quant"]["edge_cases_bit_exact"] = True
     report["fused_silu_mul_fp8_block_quant"]["colmajor_bit_exact"] = True
+    report["fused_silu_mul_fp8_block_quant"]["colmajor_extreme_bf16_bit_exact"] = True
     report["fused_silu_mul_fp8_block_quant"]["extreme_finite_bf16_zero_nan"] = True
-    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, edge_cases=0-bit-diff, extreme_bf16=0-nan, colmajor=bit-exact, graph=bit-exact")
+    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, edge_cases=0-bit-diff, extreme_bf16/fp16=0-nan+bit-exact(_C+colmajor+ue8m0), graph=bit-exact")
 
     # --- Kernel 3: fused_add_rmsnorm_fp8_group_quant ---
     max_s_rel3, min_q_cos3, min_res_cos3, min_bf16_cos3 = 0.0, 1.0, 1.0, 1.0

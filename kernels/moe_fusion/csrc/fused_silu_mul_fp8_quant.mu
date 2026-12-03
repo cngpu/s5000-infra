@@ -3,13 +3,14 @@
 namespace moe_fusion {
 
 constexpr float kFp8E4M3Max = 448.0f;
+constexpr float kInvFp8E4M3Max = 1.0f / 448.0f;
 
 // Zero-division power-of-2 H_TILE 2D-tiled vectorized SiLU(gate)*up + 1x128 FP8 E4M3 quantization.
 // 16 threads (half-warp) per 128-element group -> 8 BF16/FP16 elements/thread:
 //   2x 128-bit loads (gate + up), exact cancellation-free FP32 SiLU(gate)*up via expf,
 //   optional input-dtype narrowing before multiply (NARROW_SILU_MUL=true matches vLLM Triton colmajor),
 //   4-step subwarp __shfl_xor_sync max reduction (zero shared mem / barrier),
-//   exact scale clamping (scale_ub on group_scale, min_scale floor),
+//   exact scale clamping (scale_ub on group_scale, min_scale/eps floor),
 //   2x __musa_cvt_float4_to_fp8x4 + 1x LSU.ST.B64 (slc=new).
 template <
     typename T,
@@ -27,6 +28,7 @@ void fused_silu_mul_fp8_g128_2d_kernel(
     const float* __restrict__ scale_ub_ptr,
     int num_tokens,
     int num_groups,
+    float eps,
     float min_scale) {
   constexpr int H_TILE = 1 << H_TILE_LOG2;
   constexpr int H_MASK = H_TILE - 1;
@@ -70,37 +72,52 @@ void fused_silu_mul_fp8_g128_2d_kernel(
     if constexpr (NARROW_SILU_MUL) {
       // Match vLLM Triton silu_mul_per_token_group_quant_fp8_colmajor:
       //   glu = (gate / (1 + exp(-gate))).to(input_dtype)
+      //   up  = (mul_in.to(fp32) + 0.0).to(input_dtype)  // IEEE -0.0 + +0.0 -> +0.0
       //   y   = (glu * up).to(fp32)
-      const float silu_g = g[i] / (1.0f + expf(-g[i]));
+      const float silu_g = g[i] / (1.0f + __expf(-g[i]));
       const float glu_narrow = to_float(from_float<T>(silu_g));
-      val = to_float(from_float<T>(glu_narrow * u[i]));
+      const float up_pos0 = (u[i] == 0.0f) ? 0.0f : u[i];
+      val = to_float(from_float<T>(glu_narrow * up_pos0));
     } else {
-      // Match vLLM C++ silu_and_mul_per_block_quant:
-      //   sigmoid_gate = 1.0f / (1.0f + expf(-gate))
-      //   result       = (gate * sigmoid_gate) * up
-      val = (g[i] * u[i]) / (1.0f + expf(-g[i]));
+      // Match compiled vLLM-MUSA C++ silu_and_mul_per_block_quant bit-for-bit:
+      //   sigmoid_gate = 1.0f / (1.0f + __expf(-gate))
+      //   result       = (gate * up) * sigmoid_gate
+      const float sigmoid_gate = 1.0f / (1.0f + __expf(-g[i]));
+      val = (g[i] * u[i]) * sigmoid_gate;
     }
     y[i] = val;
     local_amax = fmaxf(local_amax, fabsf(val));
   }
 
   const float group_amax = subwarp_reduce_max<THREADS_PER_GROUP>(local_amax);
-  float group_scale = group_amax / kFp8E4M3Max;
-  if constexpr (HAS_SCALE_UB) {
-    group_scale = fminf(group_scale, *scale_ub_ptr);
+  float group_scale;
+  if constexpr (NARROW_SILU_MUL) {
+    // Match Triton colmajor: _absmax = max(max(|y|), eps); scale_raw = _absmax * (1.0 / fp8_max)
+    const float absmax_clamped = fmaxf(group_amax, eps);
+    group_scale = absmax_clamped * kInvFp8E4M3Max;
+    if constexpr (HAS_SCALE_UB) {
+      group_scale = fminf(group_scale, *scale_ub_ptr);
+    }
+    if (min_scale > 0.0f) {
+      group_scale = fmaxf(group_scale, min_scale);
+    }
+  } else {
+    group_scale = group_amax / kFp8E4M3Max;
+    if constexpr (HAS_SCALE_UB) {
+      group_scale = fminf(group_scale, *scale_ub_ptr);
+    }
+    group_scale = fmaxf(group_scale, min_scale);
   }
-  group_scale = fmaxf(group_scale, min_scale);
 
   float scale_out;
   uint64_t packed_fp8;
   if constexpr (SCALE_UE8M0) {
     const int exp_s = fast_log2_ceil(group_scale);
     scale_out = fast_pow2(exp_s);
-    const float inv_scale = fast_pow2(-exp_s);
-    packed_fp8 = pack_fp8x8(y, inv_scale);
+    packed_fp8 = pack_fp8x8_div<NARROW_SILU_MUL>(y, scale_out);
   } else {
     scale_out = group_scale;
-    packed_fp8 = pack_fp8x8_div(y, scale_out);
+    packed_fp8 = pack_fp8x8_div<NARROW_SILU_MUL>(y, scale_out);
   }
 
   if (lane == 0) {
@@ -128,6 +145,7 @@ void launch_silu_mul_fp8_g128(
     const float* scale_ub_ptr,
     int num_tokens,
     int num_groups,
+    float eps,
     float min_scale,
     musaStream_t stream) {
   auto launch = [&](auto h_log2_tag, auto t_tag) {
@@ -144,7 +162,7 @@ void launch_silu_mul_fp8_g128(
         SCALE_UE8M0,
         HAS_SCALE_UB,
         NARROW_SILU_MUL><<<grid, block, 0, stream>>>(
-        input_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale);
+        input_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps, min_scale);
   };
 
   if (num_tokens <= 16) {
@@ -186,6 +204,7 @@ void fused_silu_mul_fp8_block_quant_entry(
     tvm::ffi::TensorView scale_ub,
     bool has_scale_ub,
     int64_t group_size,
+    double eps,
     double min_scale,
     bool is_scale_transposed,
     bool scale_ue8m0,
@@ -223,6 +242,7 @@ void fused_silu_mul_fp8_block_quant_entry(
   auto* out_q_ptr = static_cast<__mt_fp8_e4m3*>(out_q.data_ptr());
   auto* out_s_ptr = static_cast<float*>(out_s.data_ptr());
   const float* scale_ub_ptr = has_scale_ub ? static_cast<const float*>(scale_ub.data_ptr()) : nullptr;
+  const float eps_f = static_cast<float>(eps);
   const float min_scale_f = static_cast<float>(min_scale);
 
   const DLDataType dt = input.dtype();
@@ -235,10 +255,10 @@ void fused_silu_mul_fp8_block_quant_entry(
     const T* in_ptr = static_cast<const T*>(input.data_ptr());
     if (narrow_silu_mul) {
       launch_silu_mul_fp8_g128<T, TR, UE, UB, true>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale_f, stream);
+          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, min_scale_f, stream);
     } else {
       launch_silu_mul_fp8_g128<T, TR, UE, UB, false>(
-          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, min_scale_f, stream);
+          in_ptr, out_q_ptr, out_s_ptr, scale_ub_ptr, num_tokens, num_groups, eps_f, min_scale_f, stream);
     }
   };
 

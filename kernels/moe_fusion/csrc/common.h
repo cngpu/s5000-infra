@@ -175,6 +175,12 @@ __device__ __forceinline__ Pack8<T> pack8_from_float(const float src[8]) {
 
 // Fast power-of-2 helpers for optional UE8M0 scales
 __device__ __forceinline__ float fast_pow2(int x) {
+  if (x <= -127) {
+    return 0.0f;
+  }
+  if (x >= 128) {
+    return __int_as_float(0x7f800000);
+  }
   uint32_t bits_x = static_cast<uint32_t>(x + 127) << 23;
   return *reinterpret_cast<float*>(&bits_x);
 }
@@ -182,6 +188,9 @@ __device__ __forceinline__ float fast_pow2(int x) {
 __device__ __forceinline__ int fast_log2_ceil(float x) {
   uint32_t bits_x = *reinterpret_cast<uint32_t*>(&x);
   int exp_x = static_cast<int>((bits_x >> 23) & 0xffu);
+  if (exp_x == 0xff) {
+    return 128;
+  }
   uint32_t man_bits = bits_x & ((1u << 23) - 1u);
   return exp_x - 127 + (man_bits != 0u ? 1 : 0);
 }
@@ -209,41 +218,50 @@ __device__ __forceinline__ float warp_reduce_sum(float val) {
   return val;
 }
 
-// Saturate to FP8 E4M3 finite range matching vllm::float_to_fp8 (fmax(-448, fmin(x, 448))).
-// Explicitly maps NaN (e.g. inf/inf on extreme finite BF16 inputs) to 448.0f instead of FP8 NaN (0x7f).
+// Saturate to FP8 E4M3 finite range [-448, 448].
+// Uses IEEE bit-check for NaN so NaN handling is deterministic under any compile flags:
+//   NAN_TO_NEG_MAX=false: matches vllm::float_to_fp8 (fmax(-448, fmin(x, 448)) -> +448.0f)
+//   NAN_TO_NEG_MAX=true : matches Triton tl.clamp(x, -448, 448) (fmin(fmax(x, -448), 448) -> -448.0f)
+template <bool NAN_TO_NEG_MAX = false>
 __device__ __forceinline__ float clamp_fp8_e4m3_finite(float x) {
-  return (x != x) ? 448.0f : fmaxf(-448.0f, fminf(x, 448.0f));
+  const uint32_t u = __float_as_uint(x);
+  if ((u & 0x7fffffffu) > 0x7f800000u) {
+    return NAN_TO_NEG_MAX ? -448.0f : 448.0f;
+  }
+  return fmaxf(-448.0f, fminf(x, 448.0f));
 }
 
 // Pack 8 FP32 values scaled by inv_scale into uint64_t of 8x FP8 E4M3
+template <bool NAN_TO_NEG_MAX = false>
 __device__ __forceinline__ uint64_t pack_fp8x8(const float vals[8], float inv_scale) {
   const float4 f0 = make_float4(
-      clamp_fp8_e4m3_finite(vals[0] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[1] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[2] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[3] * inv_scale));
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[0] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[1] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[2] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[3] * inv_scale));
   const float4 f1 = make_float4(
-      clamp_fp8_e4m3_finite(vals[4] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[5] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[6] * inv_scale),
-      clamp_fp8_e4m3_finite(vals[7] * inv_scale));
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[4] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[5] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[6] * inv_scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[7] * inv_scale));
   const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
   const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
   return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);
 }
 
-// Exact-division FP8 E4M3 packing matching vllm::ScaledQuant<fp8_e4m3fn, false> (x / scale)
+// Exact-division FP8 E4M3 packing matching vllm::ScaledQuant / Triton (y / scale)
+template <bool NAN_TO_NEG_MAX = false>
 __device__ __forceinline__ uint64_t pack_fp8x8_div(const float vals[8], float scale) {
   const float4 f0 = make_float4(
-      clamp_fp8_e4m3_finite(vals[0] / scale),
-      clamp_fp8_e4m3_finite(vals[1] / scale),
-      clamp_fp8_e4m3_finite(vals[2] / scale),
-      clamp_fp8_e4m3_finite(vals[3] / scale));
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[0] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[1] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[2] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[3] / scale));
   const float4 f1 = make_float4(
-      clamp_fp8_e4m3_finite(vals[4] / scale),
-      clamp_fp8_e4m3_finite(vals[5] / scale),
-      clamp_fp8_e4m3_finite(vals[6] / scale),
-      clamp_fp8_e4m3_finite(vals[7] / scale));
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[4] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[5] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[6] / scale),
+      clamp_fp8_e4m3_finite<NAN_TO_NEG_MAX>(vals[7] / scale));
   const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
   const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
   return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);
