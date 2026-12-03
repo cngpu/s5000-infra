@@ -17,6 +17,7 @@ import numpy as np
 import torch
 import torch_musa  # noqa: F401
 
+from ._lib import resolve_device, resolve_stream
 from .engine import (
     gpu_gather_kv_pages,
     gpu_scatter_kv_pages,
@@ -58,9 +59,12 @@ class AsyncLayerwiseKVPrefetcher:
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
         self.dtype = dtype
-        self.device = torch.device(f"musa:{device}" if isinstance(device, int) else device)
-
-        self.dma_stream = dma_stream if dma_stream is not None else torch.musa.Stream(device=self.device)
+        self.device = resolve_device(device)
+        with torch.musa.device(self.device):
+            self.dma_stream = (
+                resolve_stream(dma_stream, self.device)
+                if dma_stream is not None else torch.musa.Stream(device=self.device)
+            )
 
         # Double-buffered GPU staging slots: each slot holds (2, num_blocks, block_size, num_kv_heads, head_dim)
         # where dim-0 = 0 is K and dim-0 = 1 is V (contiguous for single bulk musaMemcpyAsync!)
@@ -71,15 +75,16 @@ class AsyncLayerwiseKVPrefetcher:
         ]
 
         # Fine-grained synchronization events (timing disabled for lowest latency)
-        self.dma_ready_events: List[torch.musa.Event] = [
-            torch.musa.Event(enable_timing=False) for _ in range(num_layers)
-        ]
-        self.slot_free_events: List[torch.musa.Event] = [
-            torch.musa.Event(enable_timing=False) for _ in range(2)
-        ]
-        self.kv_produced_events: List[torch.musa.Event] = [
-            torch.musa.Event(enable_timing=False) for _ in range(num_layers)
-        ]
+        with torch.musa.device(self.device):
+            self.dma_ready_events: List[torch.musa.Event] = [
+                torch.musa.Event(enable_timing=False) for _ in range(num_layers)
+            ]
+            self.slot_free_events: List[torch.musa.Event] = [
+                torch.musa.Event(enable_timing=False) for _ in range(2)
+            ]
+            self.kv_produced_events: List[torch.musa.Event] = [
+                torch.musa.Event(enable_timing=False) for _ in range(num_layers)
+            ]
         self._slot_used = [False, False]
 
     def reset(self) -> None:
@@ -96,7 +101,7 @@ class AsyncLayerwiseKVPrefetcher:
         `host_kv_layer` has shape `(2, total_host_blocks, block_size, num_kv_heads, head_dim)` (pinned).
         """
         slot = layer_idx & 1
-        with torch.musa.stream(self.dma_stream):
+        with torch.musa.device(self.device), torch.musa.stream(self.dma_stream):
             if self._slot_used[slot]:
                 self.dma_stream.wait_event(self.slot_free_events[slot])
             # Pure bulk Copy Engine transfer (zero GPU shader usage!)
@@ -119,7 +124,7 @@ class AsyncLayerwiseKVPrefetcher:
         Make `compute_stream` wait until Layer `layer_idx` H2D prefetch has landed in `gpu_staging[slot]`,
         and return `(k_slot, v_slot)` contiguous GPU tensors.
         """
-        cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
+        cs = resolve_stream(compute_stream, self.device)
         cs.wait_event(self.dma_ready_events[layer_idx])
         slot = layer_idx & 1
         return self.gpu_staging[slot][0], self.gpu_staging[slot][1]
@@ -130,9 +135,10 @@ class AsyncLayerwiseKVPrefetcher:
         compute_stream: Optional[torch.musa.Stream] = None,
     ) -> None:
         """Signal DMA stream that `gpu_staging[layer_idx % 2]` is free to overwrite for layer `L+2`."""
-        cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
+        cs = resolve_stream(compute_stream, self.device)
         slot = layer_idx & 1
-        self.slot_free_events[slot].record(cs)
+        with torch.musa.device(self.device):
+            self.slot_free_events[slot].record(cs)
 
     def run_prefetch_pipeline(
         self,
@@ -156,7 +162,7 @@ class AsyncLayerwiseKVPrefetcher:
         Otherwise calls `layer_compute_fn(L, k_slot, v_slot)` directly on the double-buffered slot!
         """
         assert len(host_kv_layers) == self.num_layers
-        cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
+        cs = resolve_stream(compute_stream, self.device)
         scatter_mode = gpu_paged_kv_layers is not None
         if scatter_mode:
             assert dst_page_ids_h is not None
@@ -227,7 +233,7 @@ class AsyncLayerwiseKVPrefetcher:
           DMA stream offloads Layer L to Pinned Host RAM while Compute runs Layer L+1!
         """
         assert len(gpu_kv_layers) == self.num_layers and len(host_kv_layers) == self.num_layers
-        cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
+        cs = resolve_stream(compute_stream, self.device)
         scattered = src_page_ids_h is not None
         self.reset()
 
@@ -255,7 +261,7 @@ class AsyncLayerwiseKVPrefetcher:
         for L in range(self.num_layers):
             slot = L & 1
             k_src, v_src = gpu_kv_layers[L]
-            with torch.musa.stream(cs):
+            with torch.musa.device(self.device), torch.musa.stream(cs):
                 layer_compute_fn(L, k_src, v_src)
                 if scattered:
                     # Wait for previous D2H DMA on this slot to finish reading gpu_staging[slot]
@@ -270,7 +276,7 @@ class AsyncLayerwiseKVPrefetcher:
                     )
                 self.kv_produced_events[L].record(cs)
 
-            with torch.musa.stream(self.dma_stream):
+            with torch.musa.device(self.device), torch.musa.stream(self.dma_stream):
                 self.dma_stream.wait_event(self.kv_produced_events[L])
                 if scattered:
                     host_kv_layers[L].copy_(self.gpu_staging[slot], non_blocking=True)

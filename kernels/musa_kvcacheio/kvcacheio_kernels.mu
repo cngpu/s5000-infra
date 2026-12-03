@@ -55,6 +55,7 @@ public:
             fn(0, n_tasks);
             return;
         }
+        std::lock_guard<std::mutex> call_lock(call_mu_);
         int n_bg = nt - 1;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -107,6 +108,7 @@ private:
 
     std::vector<std::thread> workers_;
     int num_workers_;
+    std::mutex call_mu_;
     std::mutex mu_;
     std::condition_variable cv_work_;
     bool stop_;
@@ -121,6 +123,27 @@ static HostThreadPool& get_host_pool() {
     static HostThreadPool pool(5);
     return pool;
 }
+
+class MusaDeviceGuard {
+public:
+    explicit MusaDeviceGuard(int device_id) {
+        status = musaGetDevice(&previous_);
+        if (status == musaSuccess && previous_ != device_id) {
+            status = musaSetDevice(device_id);
+            changed_ = status == musaSuccess;
+        }
+    }
+
+    ~MusaDeviceGuard() {
+        if (changed_) musaSetDevice(previous_);
+    }
+
+    musaError_t status;
+
+private:
+    int previous_ = 0;
+    bool changed_ = false;
+};
 
 // ============================================================================
 // Per-Device Ring-Buffered Scratch (eliminates async overwrite races across layers!)
@@ -481,6 +504,7 @@ int musa_kv_transfer_coalesced(
     size_t dst_page_stride_bytes,
     int direction,
     int sort_for_coalesce,
+    int device_id,
     void* musa_stream,
     int* out_num_runs
 ) {
@@ -489,6 +513,8 @@ int musa_kv_transfer_coalesced(
         return 0;
     }
 
+    MusaDeviceGuard device(device_id);
+    if (device.status != musaSuccess) return (int)device.status;
     musaStream_t stream = reinterpret_cast<musaStream_t>(musa_stream);
     musaMemcpyKind kind = (direction == 0) ? musaMemcpyHostToDevice
                         : (direction == 1) ? musaMemcpyDeviceToHost
@@ -591,9 +617,12 @@ int musa_kv_gather_gpu_only(
     int num_pages,
     size_t page_bytes,
     size_t src_page_stride_bytes,
+    int device_id,
     void* musa_stream
 ) {
     if (num_tensors <= 0 || num_pages <= 0 || page_bytes == 0) return 0;
+    MusaDeviceGuard device(device_id);
+    if (device.status != musaSuccess) return (int)device.status;
     musaStream_t stream = reinterpret_cast<musaStream_t>(musa_stream);
 
     // Fast path: num_tensors <= 8 AND caller provided device page_ids -> ZERO lock, ZERO H2D copy!
@@ -605,9 +634,7 @@ int musa_kv_gather_gpu_only(
         );
     }
 
-    int dev = 0;
-    musaGetDevice(&dev);
-    auto& sc = get_scratch(dev);
+    auto& sc = get_scratch(device_id);
     std::lock_guard<std::mutex> lk(sc.mu);
 
     const uint64_t* d_ptrs = nullptr;
@@ -645,9 +672,12 @@ int musa_kv_scatter_gpu_only(
     int num_pages,
     size_t page_bytes,
     size_t dst_page_stride_bytes,
+    int device_id,
     void* musa_stream
 ) {
     if (num_tensors <= 0 || num_pages <= 0 || page_bytes == 0) return 0;
+    MusaDeviceGuard device(device_id);
+    if (device.status != musaSuccess) return (int)device.status;
     musaStream_t stream = reinterpret_cast<musaStream_t>(musa_stream);
 
     if (num_tensors <= 8 && dst_page_ids_d != nullptr) {
@@ -657,9 +687,7 @@ int musa_kv_scatter_gpu_only(
         );
     }
 
-    int dev = 0;
-    musaGetDevice(&dev);
-    auto& sc = get_scratch(dev);
+    auto& sc = get_scratch(device_id);
     std::lock_guard<std::mutex> lk(sc.mu);
 
     const uint64_t* d_ptrs = nullptr;
@@ -708,6 +736,7 @@ int musa_kv_transfer_staged(
     size_t host_staging_bytes,
     int host_is_contiguous,
     int num_host_threads,
+    int device_id,
     void* musa_stream
 ) {
     if (num_tensors <= 0 || num_pages <= 0 || page_bytes == 0) return 0;
@@ -715,9 +744,9 @@ int musa_kv_transfer_staged(
         return (int)musaErrorInvalidValue;
     }
 
-    int dev = 0;
-    musaGetDevice(&dev);
-    auto& sc = get_scratch(dev);
+    MusaDeviceGuard device(device_id);
+    if (device.status != musaSuccess) return (int)device.status;
+    auto& sc = get_scratch(device_id);
     std::lock_guard<std::mutex> lk(sc.mu);
 
     musaStream_t stream = reinterpret_cast<musaStream_t>(musa_stream);
@@ -876,7 +905,7 @@ int musa_kv_transfer_staged(
 
             if (slot_in_flight[slot]) {
                 e = musaEventSynchronize(sc.ev_pipe[slot]);
-                if (e != musaSuccess) return (int)e;
+                if (e != musaSuccess) break;
                 slot_in_flight[slot] = false;
             }
 
@@ -894,21 +923,24 @@ int musa_kv_transfer_staged(
             });
 
             e = musaMemcpyAsync(g_slots[slot], h_dst_base, chunk_total_bytes, musaMemcpyHostToDevice, stream);
-            if (e != musaSuccess) return (int)e;
+            if (e != musaSuccess) break;
             e = musaEventRecord(sc.ev_pipe[slot], stream);
-            if (e != musaSuccess) return (int)e;
+            if (e != musaSuccess) {
+                musaStreamSynchronize(stream);
+                break;
+            }
             slot_in_flight[slot] = true;
 
             e = launch_gpu_scatter_dispatch(
                 gpu_ptrs, d_gpu_ptrs, g_slots[slot], num_tensors,
                 d_gpu_ids + off, cur_pages, page_bytes, gpu_stride, stream
             );
-            if (e != musaSuccess) return (int)e;
+            if (e != musaSuccess) break;
         }
         for (int s = 0; s < num_slots; ++s) {
             if (slot_in_flight[s]) {
-                e = musaEventSynchronize(sc.ev_pipe[s]);
-                if (e != musaSuccess) return (int)e;
+                musaError_t drain = musaEventSynchronize(sc.ev_pipe[s]);
+                if (e == musaSuccess) e = drain;
             }
         }
     } else {
@@ -970,7 +1002,7 @@ int musa_kv_transfer_staged(
 
     if (ptr_slot >= 0) sc.mark_tensor_ptrs_done(ptr_slot, stream);
     if (id_slot >= 0) sc.mark_page_ids_done(id_slot, stream);
-    return 0;
+    return (int)e;
 }
 
 } // extern "C"

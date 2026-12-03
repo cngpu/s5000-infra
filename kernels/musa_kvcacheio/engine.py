@@ -23,7 +23,7 @@ import numpy as np
 import torch
 import torch_musa  # noqa: F401
 
-from ._lib import _load_library, check_musa_err, get_stream_ptr
+from ._lib import _load_library, check_musa_err, get_stream_ptr, resolve_device, resolve_stream
 
 DIR_H2D = 0
 DIR_D2H = 1
@@ -50,7 +50,7 @@ class StagingPool:
         gpu_staging_bytes: int = 128 * 1024 * 1024,
         host_staging_bytes: int = 64 * 1024 * 1024,
     ):
-        self.device = torch.device(f"musa:{device}" if isinstance(device, int) else device)
+        self.device = resolve_device(device)
         self._gpu_buf: Optional[torch.Tensor] = None
         self._host_buf: Optional[torch.Tensor] = None
         self.gpu_staging_bytes = gpu_staging_bytes
@@ -69,7 +69,8 @@ class StagingPool:
         if self._gpu_buf is None or self._gpu_buf.numel() < need:
             if self._gpu_buf is not None:
                 self._sync_before_realloc()
-            self._gpu_buf = torch.empty((need,), dtype=torch.uint8, device=self.device)
+            with torch.musa.device(self.device):
+                self._gpu_buf = torch.empty((need,), dtype=torch.uint8, device=self.device)
             self.gpu_staging_bytes = need
         return self._gpu_buf
 
@@ -78,13 +79,14 @@ class StagingPool:
         if self._host_buf is None or self._host_buf.numel() < need:
             if self._host_buf is not None:
                 self._sync_before_realloc()
-            self._host_buf = torch.empty((need,), dtype=torch.uint8, pin_memory=True)
+            with torch.musa.device(self.device):
+                self._host_buf = torch.empty((need,), dtype=torch.uint8, pin_memory=True)
             self.host_staging_bytes = need
         return self._host_buf
 
     @contextmanager
     def lease(self, stream: Optional[torch.musa.Stream] = None):
-        cur_stream = stream if stream is not None else torch.musa.current_stream(self.device)
+        cur_stream = resolve_stream(stream, self.device)
         cur_ptr = int(cur_stream.musa_stream)
         with self._lock:
             if (
@@ -96,8 +98,9 @@ class StagingPool:
             try:
                 yield self
             finally:
-                ev = torch.musa.Event(enable_timing=False)
-                ev.record(cur_stream)
+                with torch.musa.device(self.device):
+                    ev = torch.musa.Event(enable_timing=False)
+                    ev.record(cur_stream)
                 self._done_event = ev
                 self._last_stream = cur_stream
                 self._last_stream_ptr = cur_ptr
@@ -137,7 +140,7 @@ class StagingSlotPool:
         host_staging_bytes: int = 64 * 1024 * 1024,
     ):
         assert num_slots >= 1
-        self.device = torch.device(f"musa:{device}" if isinstance(device, int) else device)
+        self.device = resolve_device(device)
         self.num_slots = num_slots
         self._slots: List[StagingPool] = [
             StagingPool(
@@ -158,7 +161,7 @@ class StagingSlotPool:
     def acquire(
         self, stream: Optional[torch.musa.Stream] = None
     ) -> Tuple[int, StagingPool, torch.musa.Stream]:
-        cur_stream = stream if stream is not None else torch.musa.current_stream(self.device)
+        cur_stream = resolve_stream(stream, self.device)
         cur_ptr = int(cur_stream.musa_stream)
         with self._cond:
             while True:
@@ -206,15 +209,16 @@ class StagingSlotPool:
                 self._cond.wait()
 
     def finish(self, slot_idx: int, cur_stream: torch.musa.Stream) -> None:
-        ev = torch.musa.Event(enable_timing=False)
-        ev.record(cur_stream)
+        with torch.musa.device(self.device):
+            ev = torch.musa.Event(enable_timing=False)
+            ev.record(cur_stream)
         with self._cond:
             self._done_events[slot_idx] = ev
             self._slots[slot_idx]._done_event = ev
             self._slots[slot_idx]._last_stream = cur_stream
             self._slots[slot_idx]._last_stream_ptr = int(cur_stream.musa_stream)
             self._in_use[slot_idx] = False
-            self._cond.notify()
+            self._cond.notify_all()
 
     @contextmanager
     def lease(self, stream: Optional[torch.musa.Stream] = None):
@@ -226,6 +230,7 @@ class StagingSlotPool:
 
     def release(self) -> None:
         with self._cond:
+            self._cond.wait_for(lambda: not any(self._in_use))
             for ev in self._done_events:
                 if ev is not None:
                     ev.synchronize()
@@ -332,7 +337,8 @@ def transfer_kv_pages_coalesced(
     if num_pages == 0:
         return 0 if return_num_runs else None
 
-    direction, _ = _infer_direction_and_device(src_list[0], dst_list[0])
+    direction, dev_idx = _infer_direction_and_device(src_list[0], dst_list[0])
+    device = torch.device("musa", dev_idx)
     page_bytes, src_stride = _page_geometry(src_list[0])
     dst_page_bytes, dst_stride = _page_geometry(dst_list[0])
     assert page_bytes == dst_page_bytes, f"Page byte mismatch: {page_bytes} vs {dst_page_bytes}"
@@ -354,7 +360,8 @@ def transfer_kv_pages_coalesced(
         dst_stride,
         direction,
         1 if sort_for_coalesce else 0,
-        get_stream_ptr(stream),
+        dev_idx,
+        get_stream_ptr(stream, device),
         ctypes.byref(out_runs),
     )
     check_musa_err(err, "transfer_kv_pages_coalesced")
@@ -399,6 +406,8 @@ def transfer_kv_pages_staged(
         transfer_kv_pages_coalesced(src_list, dst_list, src_ids_np, dst_ids_np, stream=stream)
         return
 
+    device = torch.device("musa", dev_idx)
+    stream = resolve_stream(stream, device)
     page_bytes, src_stride = _page_geometry(src_list[0])
     dst_page_bytes, dst_stride = _page_geometry(dst_list[0])
     assert page_bytes == dst_page_bytes
@@ -408,8 +417,11 @@ def transfer_kv_pages_staged(
     if gpu_ids_t is None:
         gpu_ids_t = dst_ids_gpu if direction == DIR_H2D else src_ids_gpu
     if gpu_ids_t is not None:
+        if gpu_ids_t.device != device:
+            raise ValueError(f"GPU page IDs device {gpu_ids_t.device} does not match transfer device {device}")
         if gpu_ids_t.dtype != torch.int64 or not gpu_ids_t.is_contiguous():
-            gpu_ids_t = gpu_ids_t.to(dtype=torch.int64).contiguous()
+            with torch.musa.stream(stream):
+                gpu_ids_t = gpu_ids_t.to(dtype=torch.int64).contiguous()
         gpu_ids_ptr = ctypes.c_void_p(int(gpu_ids_t.data_ptr()))
     else:
         gpu_ids_ptr = ctypes.c_void_p(0)
@@ -419,7 +431,7 @@ def transfer_kv_pages_staged(
     src_ptrs = _make_ptr_array(src_list)
     dst_ptrs = _make_ptr_array(dst_list)
     lib = _load_library()
-    stream_ptr = get_stream_ptr(stream)
+    stream_ptr = get_stream_ptr(stream, device)
 
     def _run_with_pool(pool: StagingPool) -> None:
         gpu_buf = pool.get_gpu_buf(min_bytes=min_chunk_bytes)
@@ -448,6 +460,7 @@ def transfer_kv_pages_staged(
             host_buf_bytes,
             host_contig_flag,
             int(num_host_threads),
+            dev_idx,
             stream_ptr,
         )
         check_musa_err(err, "transfer_kv_pages_staged")
@@ -474,6 +487,9 @@ def gpu_gather_kv_pages(
     page_bytes, src_stride = _page_geometry(src_list[0])
     d_t = src_page_ids_device if src_page_ids_device is not None else src_ids_gpu
     d_ptr = ctypes.c_void_p(int(d_t.data_ptr())) if d_t is not None else ctypes.c_void_p(0)
+    device = src_list[0].device
+    if staging_dst.device != device or (d_t is not None and d_t.device != device):
+        raise ValueError(f"Gather staging and GPU page IDs must be on {device}")
 
     lib = _load_library()
     err = lib.musa_kv_gather_gpu_only(
@@ -485,7 +501,8 @@ def gpu_gather_kv_pages(
         num_pages,
         page_bytes,
         src_stride,
-        get_stream_ptr(stream),
+        device.index,
+        get_stream_ptr(stream, device),
     )
     check_musa_err(err, "gpu_gather_kv_pages")
 
@@ -507,6 +524,9 @@ def gpu_scatter_kv_pages(
     page_bytes, dst_stride = _page_geometry(dst_list[0])
     d_t = dst_page_ids_device if dst_page_ids_device is not None else dst_ids_gpu
     d_ptr = ctypes.c_void_p(int(d_t.data_ptr())) if d_t is not None else ctypes.c_void_p(0)
+    device = dst_list[0].device
+    if staging_src.device != device or (d_t is not None and d_t.device != device):
+        raise ValueError(f"Scatter staging and GPU page IDs must be on {device}")
 
     lib = _load_library()
     err = lib.musa_kv_scatter_gpu_only(
@@ -518,7 +538,8 @@ def gpu_scatter_kv_pages(
         num_pages,
         page_bytes,
         dst_stride,
-        get_stream_ptr(stream),
+        device.index,
+        get_stream_ptr(stream, device),
     )
     check_musa_err(err, "gpu_scatter_kv_pages")
 
@@ -702,14 +723,15 @@ class MusaKVOffloadingHandler:
         self.cpu_tensors = list(cpu_tensors)
         self.gpu_to_cpu = gpu_to_cpu
         self.mode = mode
-        dev_idx = self.gpu_tensors[0].device.index or 0
+        self.device = self.gpu_tensors[0].device
         self._owns_staging_pool = staging_pool is None
         # Each handler owns a dedicated StagingPool so concurrent D2H/H2D
         # handlers on independent streams never overwrite each other's staging buffer.
-        self.staging_pool = staging_pool if staging_pool is not None else StagingPool(device=dev_idx)
-        self._stream_pool: deque[torch.musa.Stream] = deque(
-            torch.musa.Stream(device=dev_idx) for _ in range(num_streams)
-        )
+        self.staging_pool = staging_pool if staging_pool is not None else StagingPool(device=self.device)
+        with torch.musa.device(self.device):
+            self._stream_pool: deque[torch.musa.Stream] = deque(
+                torch.musa.Stream(device=self.device) for _ in range(num_streams)
+            )
         self._in_flight: deque[MusaTransferRecord] = deque()
         self._events_by_job: Dict[int, torch.musa.Event] = {}
         self.page_bytes, _ = _page_geometry(self.gpu_tensors[0])
@@ -721,17 +743,17 @@ class MusaKVOffloadingHandler:
         dst_block_ids: Union[torch.Tensor, np.ndarray, Sequence[int]],
         compute_stream: Optional[torch.musa.Stream] = None,
     ) -> bool:
-        stream = self._stream_pool.popleft() if self._stream_pool else torch.musa.Stream()
+        with torch.musa.device(self.device):
+            stream = self._stream_pool.popleft() if self._stream_pool else torch.musa.Stream(device=self.device)
+            start_ev = torch.musa.Event(enable_timing=True)
+            end_ev = torch.musa.Event(enable_timing=True)
         if self.gpu_to_cpu:
             # Ensure GPU KV writes on compute_stream complete before D2H read
-            cs = compute_stream if compute_stream is not None else torch.musa.current_stream()
+            cs = resolve_stream(compute_stream, self.device)
             stream.wait_stream(cs)
         if self._in_flight:
             # Serialize same-handler transfers so back-to-back jobs do not race on self.staging_pool
             stream.wait_event(self._in_flight[-1].end_event)
-
-        start_ev = torch.musa.Event(enable_timing=True)
-        end_ev = torch.musa.Event(enable_timing=True)
 
         src_t = self.gpu_tensors if self.gpu_to_cpu else self.cpu_tensors
         dst_t = self.cpu_tensors if self.gpu_to_cpu else self.gpu_tensors
@@ -739,7 +761,7 @@ class MusaKVOffloadingHandler:
         dst_np, _ = _normalize_page_ids_host(dst_block_ids)
         num_bytes = int(src_np.size) * self.page_bytes * len(src_t)
 
-        with torch.musa.stream(stream):
+        with torch.musa.device(self.device), torch.musa.stream(stream):
             start_ev.record(stream)
             used = transfer_kv_pages(
                 src_t, dst_t, src_np, dst_np,
@@ -779,7 +801,7 @@ class MusaKVOffloadingHandler:
         return done
 
     def wait(self, job_ids: Sequence[int], host_sync: bool = True) -> None:
-        cur = torch.musa.current_stream()
+        cur = torch.musa.current_stream(self.device)
         for jid in job_ids:
             ev = self._events_by_job.get(jid)
             if ev is not None:

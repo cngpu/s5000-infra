@@ -1,6 +1,13 @@
 """Bit-exact correctness (torch.equal) and 48-layer async race-condition test suite."""
 
+import hashlib
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 import numpy as np
 import torch
@@ -526,9 +533,249 @@ def test_concurrent_duplex_handlers():
     )
 
 
+def _check_concurrent_b2(devices, iterations, shared_pool=None):
+    start = threading.Barrier(2, timeout=30)
+
+    def transfer(worker, device):
+        torch.musa.set_device(device)
+        stream = torch.musa.Stream(device=device)
+        pool = shared_pool or kvio.StagingPool(device, 8 << 20, 8 << 20)
+        rng = np.random.default_rng(123 + worker)
+        h_ids = rng.permutation(320)[:256]
+        g_ids = rng.permutation(320)[:256]
+        shape = (2, 320, 32768)
+        host = kvio.alloc_pinned_tensor(shape, torch.int8)
+        data = rng.integers(-128, 128, size=shape, dtype=np.int8)
+        if worker == 0:
+            gpu = torch.from_numpy(data).to(f"musa:{device}")
+        else:
+            host.numpy()[:] = data
+            gpu = torch.empty(shape, dtype=torch.int8, device=f"musa:{device}")
+        host_tensors, gpu_tensors = host.unbind(), gpu.unbind()
+
+        for i in range(iterations):
+            host_ids = np.roll(h_ids, i)
+            start.wait()
+            if worker == 0:
+                kvio.transfer_kv_pages_staged(
+                    gpu_tensors, host_tensors, g_ids, host_ids, staging_pool=pool, stream=stream,
+                )
+                stream.synchronize()
+                actual, expected = host.numpy()[:, host_ids], data[:, g_ids]
+            else:
+                kvio.transfer_kv_pages_staged(
+                    host_tensors, gpu_tensors, host_ids, g_ids, staging_pool=pool, stream=stream,
+                )
+                stream.synchronize()
+                actual, expected = gpu.cpu().numpy()[:, g_ids], data[:, host_ids]
+            assert np.array_equal(actual, expected), f"B2 byte mismatch on musa:{device}, iteration {i}"
+        if shared_pool is None:
+            pool.release()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        tasks = [workers.submit(transfer, i, device) for i, device in enumerate(devices)]
+        for task in tasks:
+            task.result()
+
+
+def test_shared_staging_pool_b2():
+    pool = kvio.StagingPool(0, 8 << 20, 8 << 20)
+    _check_concurrent_b2((0, 0), 8, pool)
+    pool.release()
+    print("  [PASS] Shared StagingPool B2 duplex, 2 threads and streams x 8 iterations: 0 byte differences")
+
+
+def test_staging_slot_pool_release():
+    pool = kvio.StagingSlotPool(0, num_slots=1, gpu_staging_bytes=256)
+    leased = threading.Event()
+    release_started = threading.Event()
+    leave_lease = threading.Event()
+
+    def use_slot():
+        stream = torch.musa.Stream(device=0)
+        with pool.lease(stream) as slot:
+            buf = slot.get_gpu_buf()
+            leased.set()
+            assert leave_lease.wait(10), "Lease holder timed out"
+            assert slot.get_gpu_buf() is buf, "release() replaced a buffer under an active lease"
+            with torch.musa.stream(stream):
+                buf.fill_(17)
+
+    def release_pool():
+        release_started.set()
+        pool.release()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        holder = workers.submit(use_slot)
+        try:
+            assert leased.wait(10), "Slot acquisition timed out"
+            releaser = workers.submit(release_pool)
+            assert release_started.wait(10), "Release did not start"
+            try:
+                releaser.result(timeout=0.2)
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("release() returned while a slot was leased")
+        finally:
+            leave_lease.set()
+        holder.result(timeout=10)
+        releaser.result(timeout=10)
+    with pool.lease() as slot:
+        slot.get_gpu_buf()
+    pool.release()
+    print("  [PASS] StagingSlotPool release waits for the active lease and the pool remains reusable")
+
+
+def test_non_default_device():
+    if torch.musa.device_count() < 2:
+        print("  [SKIP] Non-default-device checks require two MUSA GPUs")
+        return
+    torch.musa.set_device(0)
+    rng = np.random.default_rng(36)
+    src = kvio.alloc_pinned_tensor((48, 1024), torch.int8)
+    src.numpy()[:] = rng.integers(-128, 128, size=src.shape, dtype=np.int8)
+    out = kvio.alloc_pinned_tensor(src.shape, torch.int8)
+    gpu = torch.empty_like(src, device="musa:1")
+    h_contiguous = np.arange(32)
+    h_scattered = rng.permutation(48)[:32]
+    g_ids = rng.permutation(48)[:32]
+    stream1 = torch.musa.Stream(device=1)
+
+    for stream in (None, stream1):
+        for name, transfer, h_ids in (
+            ("A", kvio.transfer_kv_pages_coalesced, h_contiguous),
+            ("B1", kvio.transfer_kv_pages_staged, h_contiguous),
+            ("B2", kvio.transfer_kv_pages_staged, h_scattered),
+        ):
+            out.zero_()
+            gpu.zero_()
+            torch.musa.synchronize(1)
+            transfer(src, gpu, h_ids, g_ids, stream=stream)
+            assert torch.musa.current_device() == 0
+            torch.musa.synchronize(1)
+            assert torch.equal(gpu.cpu()[g_ids], src[h_ids]), f"Mode {name} H2D mismatch on musa:1"
+            transfer(gpu, out, g_ids, h_ids, stream=stream)
+            assert torch.musa.current_device() == 0
+            torch.musa.synchronize(1)
+            assert torch.equal(out[h_ids], src[h_ids]), f"Mode {name} D2H mismatch on musa:1"
+
+    peer = src.to("musa:0")
+    kvio.transfer_kv_pages_coalesced(peer, gpu, h_scattered, g_ids, stream=stream1)
+    stream1.synchronize()
+    assert torch.equal(gpu.cpu()[g_ids], src[h_scattered]), "Peer D2D mismatch on musa:1"
+
+    try:
+        kvio.transfer_kv_pages_coalesced(src, gpu, h_contiguous, g_ids, stream=torch.musa.Stream(device=0))
+    except ValueError as exc:
+        assert "Stream device" in str(exc)
+    else:
+        raise AssertionError("Accepted a musa:0 stream for a musa:1 transfer")
+
+    for d2h, host in ((False, src), (True, out)):
+        if d2h:
+            out.zero_()
+        else:
+            gpu.zero_()
+            torch.musa.synchronize(1)
+        handler = kvio.MusaKVOffloadingHandler([gpu], [host], gpu_to_cpu=d2h, mode="staged", num_streams=1)
+        ids = (g_ids, h_scattered) if d2h else (h_scattered, g_ids)
+        for job in range(2):
+            assert handler.transfer_async(job, *ids)
+        assert torch.musa.current_device() == 0
+        handler.wait([0, 1], host_sync=False)
+        torch.musa.synchronize(1)
+        assert [record["job_id"] for record in handler.get_finished()] == [0, 1]
+        actual = out[h_scattered] if d2h else gpu.cpu()[g_ids]
+        assert torch.equal(actual, src[h_scattered])
+        handler.shutdown()
+
+    n_layers = 3
+    host_layers = [kvio.alloc_pinned_tensor((2, 32, 1, 1, 1024), torch.int8) for _ in range(n_layers)]
+    host_out = [kvio.alloc_pinned_tensor(layer.shape, layer.dtype) for layer in host_layers]
+    gpu_layers = [tuple(torch.empty((48, 1, 1, 1024), dtype=torch.int8, device="musa:1") for _ in range(2))
+                  for _ in range(n_layers)]
+    for layer in host_layers:
+        layer.numpy()[:] = rng.integers(-128, 128, size=layer.shape, dtype=np.int8)
+    prefetcher = kvio.AsyncLayerwiseKVPrefetcher(n_layers, 32, 1, 1, 1024, dtype=torch.int8, device=1)
+
+    def compute(_, k, v):
+        k.bitwise_not_()
+        v.bitwise_not_()
+
+    g_ids_d = torch.from_numpy(g_ids).to("musa:1")
+    for stream, overlap, device_ids in ((None, True, None), (stream1, False, g_ids_d)):
+        for layer in host_out:
+            layer.zero_()
+        prefetcher.run_prefetch_pipeline(
+            host_layers, compute, gpu_paged_kv_layers=gpu_layers, dst_page_ids_h=g_ids,
+            dst_page_ids_d=device_ids, compute_stream=stream, overlap=overlap,
+        )
+        prefetcher.run_offload_pipeline(
+            gpu_layers, host_out, compute, src_page_ids_h=g_ids, src_page_ids_d=device_ids,
+            compute_stream=stream, overlap=overlap,
+        )
+        assert torch.musa.current_device() == 0
+        torch.musa.synchronize(1)
+        assert all(torch.equal(src, dst) for src, dst in zip(host_layers, host_out))
+    print("  [PASS] musa:1 with current_device=0: A/B1/B2 H2D and D2H, peer D2D, handler, and Mode C")
+
+
+def test_concurrent_multi_gpu_b2():
+    if torch.musa.device_count() < 2:
+        print("  [SKIP] Concurrent multi-GPU B2 requires two MUSA GPUs")
+        return
+    _check_concurrent_b2((0, 1), 24)
+    print("  [PASS] Concurrent B2 on musa:0 and musa:1, 2 threads x 24 iterations: 0 crashes, 0 byte differences")
+
+
+def test_jit_fallback():
+    script = """
+import torch
+import torch_musa
+from musa_kvcacheio import alloc_pinned_tensor, transfer_kv_pages_coalesced
+src = alloc_pinned_tensor((1, 32), torch.uint8).fill_(133)
+dst = torch.zeros(src.shape, dtype=src.dtype, device="musa:0")
+transfer_kv_pages_coalesced(src, dst, [0], [0])
+torch.musa.synchronize(0)
+assert torch.equal(src, dst.cpu())
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        package = Path(tmp) / "musa_kvcacheio"
+        shutil.copytree(Path(__file__).resolve().parent, package, ignore=shutil.ignore_patterns("*.so", "__pycache__"))
+        cache_dir = Path(tmp) / "cache"
+        env = {**os.environ, "PYTHONPATH": tmp, "S5000_CACHE_DIR": str(cache_dir)}
+        in_place = package / "libmusa_kvcacheio.so"
+
+        def copy_with_jit():
+            return subprocess.run(
+                [sys.executable, "-c", script], cwd=tmp, env=env, check=True, timeout=90,
+                stdout=subprocess.PIPE, text=True,
+            ).stdout
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            builds = list(workers.map(lambda _: copy_with_jit(), range(2)))
+        assert sum(output.count("Built ") for output in builds) == 1
+        so_files = list((cache_dir / "musa_kvcacheio").glob("libmusa_kvcacheio_*.so"))
+        assert len(so_files) == 1 and not in_place.exists()
+        cached = so_files[0]
+        mtime = cached.stat().st_mtime_ns
+        in_place.write_bytes(b"stale library")
+        os.utime(in_place, (0, 0))
+        copy_with_jit()
+        assert cached.stat().st_mtime_ns == mtime
+        assert in_place.read_bytes() == b"stale library"
+    print("  [PASS] Auto-JIT handles missing and stale libraries, builds once across processes, and reuses the cache")
+
+
 if __name__ == "__main__":
     test_mode_a_and_b()
     test_strided_and_adapters()
     test_mode_c_48layer_race_free()
     test_concurrent_duplex_handlers()
+    test_shared_staging_pool_b2()
+    test_staging_slot_pool_release()
+    test_non_default_device()
+    test_concurrent_multi_gpu_b2()
+    test_jit_fallback()
     print("\nALL CORRECTNESS & RACE-FREEDOM TESTS PASSED 100%!")
