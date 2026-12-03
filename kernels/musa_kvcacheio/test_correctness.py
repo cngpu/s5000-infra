@@ -328,17 +328,91 @@ def test_concurrent_duplex_handlers():
         h2d.shutdown()
     print("  [PASS] MusaKVOffloadingHandler concurrent D2H+H2D duplex (32/128/512 pages x 48 layers): 0 corruptions!")
 
+    # Direct low-level API concurrent duplex test (WITHOUT passing staging_pool):
+    # transfer_kv_all_layer on two concurrent MUSA streams + 6-stream oversubscription
+    s_d2h = torch.musa.Stream(device=0)
+    s_h2d = torch.musa.Stream(device=0)
+    for n in (32, 128, 512):
+        pool_blocks = n * 2
+        rng = np.random.default_rng(2000 + n)
+        d_gpu, h_gpu = np.split(rng.permutation(pool_blocks).astype(np.int64), 2)
+        d_cpu, h_cpu = np.split(np.arange(pool_blocks, dtype=np.int64), 2)
+        rows = np.arange(layers)[:, None, None]
+        pages = np.arange(n)[None, :, None]
+        expected_d = (1 + (11 * rows + 7 * pages) % 63).astype(np.int8)
+        expected_h = (-127 + (13 * rows + 5 * pages) % 63).astype(np.int8)
+        cpu = torch.empty((layers, pool_blocks, page_bytes), dtype=torch.int8, pin_memory=True)
+        cpu_np = cpu.numpy()
+        cpu_np[:, n:] = expected_h
+        gpu_init = np.zeros(cpu.shape, dtype=np.int8)
+        gpu_init[:, d_gpu] = expected_d
+        gpu = torch.from_numpy(gpu_init).to("musa:0")
+        expected_h_gpu = torch.from_numpy(expected_h).to("musa:0")
+        h_gpu_t = torch.from_numpy(h_gpu).to("musa:0")
+        gpu_list = list(gpu.unbind())
+        cpu_list = list(cpu.unbind())
+        for it in range(8):
+            cpu_np[:, :n] = 0
+            gpu.index_fill_(1, h_gpu_t, 0)
+            torch.musa.synchronize()
+            if it % 2 == 0:
+                kvio.transfer_kv_all_layer(gpu_list, cpu_list, d_gpu, d_cpu, io_backend="staged", stream=s_d2h)
+                kvio.transfer_kv_all_layer(cpu_list, gpu_list, h_cpu, h_gpu, io_backend="staged", stream=s_h2d)
+            else:
+                kvio.transfer_kv_all_layer(cpu_list, gpu_list, h_cpu, h_gpu, io_backend="staged", stream=s_h2d)
+                kvio.transfer_kv_all_layer(gpu_list, cpu_list, d_gpu, d_cpu, io_backend="staged", stream=s_d2h)
+            s_d2h.synchronize()
+            s_h2d.synchronize()
+            assert bool(np.all(cpu_np[:, :n] == expected_d)), f"Direct transfer_kv_all_layer D2H corruption at n={n}, it={it}"
+            assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"Direct transfer_kv_all_layer H2D corruption at n={n}, it={it}"
+    # Oversubscription: 6 simultaneous streams (> 4 default slots) must serialize via wait_event with 0 corruption
+    streams6 = [torch.musa.Stream(device=0) for _ in range(6)]
+    n6 = 64
+    pool6 = n6 * 6
+    rng6 = np.random.default_rng(7777)
+    gpu_splits = np.split(rng6.permutation(pool6).astype(np.int64), 6)
+    cpu_splits = np.split(np.arange(pool6, dtype=np.int64), 6)
+    cpu6 = torch.empty((16, pool6, page_bytes), dtype=torch.int8, pin_memory=True)
+    gpu6 = torch.zeros((16, pool6, page_bytes), dtype=torch.int8, device="musa:0")
+    exp6 = []
+    for k in range(6):
+        val = (k + 1) * 17
+        exp6.append(val)
+        if k % 2 == 0:
+            gpu6[:, gpu_splits[k]] = val
+            cpu6[:, cpu_splits[k]] = 0
+        else:
+            cpu6[:, cpu_splits[k]] = val
+            gpu6[:, gpu_splits[k]] = 0
+    torch.musa.synchronize()
+    g6_l, c6_l = list(gpu6.unbind()), list(cpu6.unbind())
+    for k in range(6):
+        if k % 2 == 0:
+            kvio.transfer_kv_all_layer(g6_l, c6_l, gpu_splits[k], cpu_splits[k], io_backend="staged", stream=streams6[k])
+        else:
+            kvio.transfer_kv_all_layer(c6_l, g6_l, cpu_splits[k], gpu_splits[k], io_backend="staged", stream=streams6[k])
+    torch.musa.synchronize()
+    for k in range(6):
+        if k % 2 == 0:
+            assert bool((cpu6[:, cpu_splits[k]] == exp6[k]).all().item()), f"6-stream D2H corruption at k={k}"
+        else:
+            assert bool((gpu6[:, gpu_splits[k]] == exp6[k]).all().item()), f"6-stream H2D corruption at k={k}"
+    print("  [PASS] Direct transfer_kv_all_layer concurrent duplex (32/128/512 pages + 6-stream oversubscription): 0 corruptions!")
+
     # Also test vLLM SingleDirectionOffloadingHandler patch under concurrent duplex
     try:
         from vllm.v1.kv_offload.base import CanonicalKVCacheRef, GPULoadStoreSpec
         from vllm.v1.kv_offload.cpu.common import CPULoadStoreSpec
         from vllm.v1.kv_offload.cpu.gpu_worker import SingleDirectionOffloadingHandler
-        from s5000_opt.vllm_patch import install_kv_offload_patch
+        from s5000_opt.vllm_patch import get_patch_stats, install_kv_offload_patch
     except Exception as exc:
         print(f"  [SKIP] vLLM SingleDirectionOffloadingHandler duplex test unavailable: {exc}")
         return
 
-    install_kv_offload_patch(verbose=False)
+    assert install_kv_offload_patch(verbose=False) is True, (
+        "vLLM KV offload patch failed to install (ensure S5000_OPT_DISABLE_KVIO is not 1)"
+    )
+    stats_before = get_patch_stats()
     n = 512
     pool_blocks = n * 2
     rng = np.random.default_rng(271828)
@@ -379,7 +453,16 @@ def test_concurrent_duplex_handlers():
         assert bool((gpu.index_select(1, h_gpu_t) == expected_h_gpu).all().item()), f"vLLM duplex H2D corruption at it={it}"
     d2h.shutdown()
     h2d.shutdown()
-    print("  [PASS] vLLM SingleDirectionOffloadingHandler concurrent duplex (512 pages x 48 layers x 12 iters): 0 corruptions!")
+    stats_after = get_patch_stats()
+    d2h_delta = stats_after["kv_offload_d2h"] - stats_before["kv_offload_d2h"]
+    h2d_delta = stats_after["kv_offload_h2d"] - stats_before["kv_offload_h2d"]
+    assert d2h_delta == 12 and h2d_delta == 12, (
+        f"Expected 12 patched D2H & 12 patched H2D calls, got d2h={d2h_delta}, h2d={h2d_delta}"
+    )
+    print(
+        f"  [PASS] vLLM SingleDirectionOffloadingHandler concurrent duplex "
+        f"(512 pages x 48 layers x 12 iters, patched d2h={d2h_delta}, h2d={h2d_delta}): 0 corruptions!"
+    )
 
 
 if __name__ == "__main__":

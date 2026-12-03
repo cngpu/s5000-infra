@@ -13,7 +13,9 @@ Supports:
 from __future__ import annotations
 
 import ctypes
+import threading
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -62,15 +64,141 @@ class StagingPool:
         self._host_buf = None
 
 
+class StagingSlotPool:
+    """Multi-slot, event-synchronized per-device staging pool.
+
+    Guarantees that concurrent multi-stream or multi-thread calls to
+    transfer_kv_all_layer, transfer_kv_per_layer, transfer_kv_pages, and
+    transfer_kv_pages_staged never overwrite an in-flight staging buffer,
+    even when callers do not pass an explicit staging_pool:
+      - Slots are lazily allocated on first use (single-stream callers only
+        allocate 1 slot).
+      - Concurrent streams (e.g. D2H + H2D) automatically receive independent
+        slots for full bidirectional overlap.
+      - If more concurrent streams arrive than num_slots, the new stream
+        waits asynchronously on GPU via stream.wait_event(slot_done_event)
+        with zero host stall and bounded VRAM.
+    """
+
+    def __init__(
+        self,
+        device: Union[int, torch.device] = 0,
+        num_slots: int = 4,
+        gpu_staging_bytes: int = 128 * 1024 * 1024,
+        host_staging_bytes: int = 64 * 1024 * 1024,
+    ):
+        assert num_slots >= 1
+        self.device = torch.device(f"musa:{device}" if isinstance(device, int) else device)
+        self.num_slots = num_slots
+        self._slots: List[StagingPool] = [
+            StagingPool(
+                device=self.device,
+                gpu_staging_bytes=gpu_staging_bytes,
+                host_staging_bytes=host_staging_bytes,
+            )
+            for _ in range(num_slots)
+        ]
+        self._done_events: List[Optional[torch.musa.Event]] = [None] * num_slots
+        self._last_stream_ptr: List[int] = [0] * num_slots
+        self._in_use: List[bool] = [False] * num_slots
+        self._rr_cursor: int = 0
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+
+    def acquire(
+        self, stream: Optional[torch.musa.Stream] = None
+    ) -> Tuple[int, StagingPool, torch.musa.Stream]:
+        cur_stream = stream if stream is not None else torch.musa.current_stream(self.device)
+        cur_ptr = int(cur_stream.musa_stream)
+        with self._cond:
+            while True:
+                # 1. Prefer an idle slot already affine to this stream
+                for i in range(self.num_slots):
+                    if not self._in_use[i] and self._last_stream_ptr[i] == cur_ptr:
+                        ev = self._done_events[i]
+                        if ev is None or ev.query():
+                            self._in_use[i] = True
+                            return i, self._slots[i], cur_stream
+
+                # 2. Any completely idle slot (zero cross-stream wait, full overlap)
+                for i in range(self.num_slots):
+                    if not self._in_use[i]:
+                        ev = self._done_events[i]
+                        if ev is None or ev.query():
+                            self._in_use[i] = True
+                            self._last_stream_ptr[i] = cur_ptr
+                            return i, self._slots[i], cur_stream
+
+                # 3. Any slot whose last op was on the SAME stream (FIFO-ordered on GPU)
+                for i in range(self.num_slots):
+                    if not self._in_use[i] and self._last_stream_ptr[i] == cur_ptr:
+                        self._in_use[i] = True
+                        return i, self._slots[i], cur_stream
+
+                # 4. All slots busy on other streams -> pick next non-host-active slot
+                #    and insert a GPU-side stream.wait_event(ev) barrier (no silent race)
+                for step in range(self.num_slots):
+                    idx = (self._rr_cursor + step) % self.num_slots
+                    if not self._in_use[idx]:
+                        self._rr_cursor = (idx + 1) % self.num_slots
+                        ev = self._done_events[idx]
+                        if ev is not None:
+                            cur_stream.wait_event(ev)
+                        self._in_use[idx] = True
+                        self._last_stream_ptr[idx] = cur_ptr
+                        return idx, self._slots[idx], cur_stream
+
+                # 5. All slots currently in host-side enqueue on other threads -> wait
+                self._cond.wait()
+
+    def finish(self, slot_idx: int, cur_stream: torch.musa.Stream) -> None:
+        ev = torch.musa.Event(enable_timing=False)
+        ev.record(cur_stream)
+        with self._cond:
+            self._done_events[slot_idx] = ev
+            self._in_use[slot_idx] = False
+            self._cond.notify()
+
+    @contextmanager
+    def lease(self, stream: Optional[torch.musa.Stream] = None):
+        slot_idx, pool, cur_stream = self.acquire(stream)
+        try:
+            yield pool
+        finally:
+            self.finish(slot_idx, cur_stream)
+
+    def release(self) -> None:
+        with self._cond:
+            for ev in self._done_events:
+                if ev is not None:
+                    ev.synchronize()
+            for slot in self._slots:
+                slot.release()
+            self._done_events = [None] * self.num_slots
+            self._last_stream_ptr = [0] * self.num_slots
+
+
+_GLOBAL_STAGING_SLOT_POOLS: Dict[int, StagingSlotPool] = {}
 _GLOBAL_STAGING_POOLS: Dict[int, StagingPool] = {}
+_GLOBAL_POOL_LOCK = threading.Lock()
+
+
+def get_staging_slot_pool(device_index: int = 0) -> StagingSlotPool:
+    with _GLOBAL_POOL_LOCK:
+        sp = _GLOBAL_STAGING_SLOT_POOLS.get(device_index)
+        if sp is None:
+            sp = StagingSlotPool(device=device_index)
+            _GLOBAL_STAGING_SLOT_POOLS[device_index] = sp
+        return sp
 
 
 def get_staging_pool(device_index: int = 0) -> StagingPool:
-    pool = _GLOBAL_STAGING_POOLS.get(device_index)
-    if pool is None:
-        pool = StagingPool(device=device_index)
-        _GLOBAL_STAGING_POOLS[device_index] = pool
-    return pool
+    with _GLOBAL_POOL_LOCK:
+        pool = _GLOBAL_STAGING_POOLS.get(device_index)
+        if pool is None:
+            pool = StagingPool(device=device_index)
+            _GLOBAL_STAGING_POOLS[device_index] = pool
+        return pool
 
 
 def alloc_pinned_tensor(shape: Sequence[int], dtype: torch.dtype = torch.bfloat16) -> torch.Tensor:
@@ -228,45 +356,49 @@ def transfer_kv_pages_staged(
     else:
         gpu_ids_ptr = ctypes.c_void_p(0)
 
-    pool = staging_pool if staging_pool is not None else get_staging_pool(dev_idx)
     min_chunk_bytes = len(src_list) * page_bytes
-    gpu_buf = pool.get_gpu_buf(min_bytes=min_chunk_bytes)
-
     host_contig_flag = -1 if host_is_contiguous is None else (1 if host_is_contiguous else 0)
-    # Only allocate host staging buffer when host might be scattered
-    if host_contig_flag == 1:
-        host_buf_ptr = ctypes.c_void_p(0)
-        host_buf_bytes = 0
-    else:
-        host_buf = pool.get_host_buf(min_bytes=min_chunk_bytes)
-        host_buf_ptr = ctypes.c_void_p(int(host_buf.data_ptr()))
-        host_buf_bytes = int(host_buf.numel())
-
     src_ptrs = _make_ptr_array(src_list)
     dst_ptrs = _make_ptr_array(dst_list)
-
     lib = _load_library()
-    err = lib.musa_kv_transfer_staged(
-        src_ptrs,
-        dst_ptrs,
-        len(src_list),
-        src_ids_np.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
-        dst_ids_np.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
-        gpu_ids_ptr,
-        num_pages,
-        page_bytes,
-        src_stride,
-        dst_stride,
-        direction,
-        ctypes.c_void_p(int(gpu_buf.data_ptr())),
-        int(gpu_buf.numel()),
-        host_buf_ptr,
-        host_buf_bytes,
-        host_contig_flag,
-        int(num_host_threads),
-        get_stream_ptr(stream),
-    )
-    check_musa_err(err, "transfer_kv_pages_staged")
+    stream_ptr = get_stream_ptr(stream)
+
+    def _run_with_pool(pool: StagingPool) -> None:
+        gpu_buf = pool.get_gpu_buf(min_bytes=min_chunk_bytes)
+        if host_contig_flag == 1:
+            host_buf_ptr = ctypes.c_void_p(0)
+            host_buf_bytes = 0
+        else:
+            host_buf = pool.get_host_buf(min_bytes=min_chunk_bytes)
+            host_buf_ptr = ctypes.c_void_p(int(host_buf.data_ptr()))
+            host_buf_bytes = int(host_buf.numel())
+        err = lib.musa_kv_transfer_staged(
+            src_ptrs,
+            dst_ptrs,
+            len(src_list),
+            src_ids_np.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+            dst_ids_np.ctypes.data_as(ctypes.POINTER(ctypes.c_int64)),
+            gpu_ids_ptr,
+            num_pages,
+            page_bytes,
+            src_stride,
+            dst_stride,
+            direction,
+            ctypes.c_void_p(int(gpu_buf.data_ptr())),
+            int(gpu_buf.numel()),
+            host_buf_ptr,
+            host_buf_bytes,
+            host_contig_flag,
+            int(num_host_threads),
+            stream_ptr,
+        )
+        check_musa_err(err, "transfer_kv_pages_staged")
+
+    if staging_pool is not None:
+        _run_with_pool(staging_pool)
+    else:
+        with get_staging_slot_pool(dev_idx).lease(stream=stream) as slot_pool:
+            _run_with_pool(slot_pool)
 
 
 def gpu_gather_kv_pages(

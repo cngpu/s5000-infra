@@ -25,6 +25,13 @@ def plan_musa_cudagraph_config(
     Returns:
         (cudagraph_mode_name, capture_sizes)
     """
+    if num_hidden_layers < 0:
+        raise ValueError(f"num_hidden_layers must be >= 0, got {num_hidden_layers}")
+    if max_num_seqs < 1:
+        raise ValueError(f"max_num_seqs must be >= 1, got {max_num_seqs}")
+    if safe_cap < 1:
+        raise ValueError(f"safe_cap must be >= 1, got {safe_cap}")
+
     ladder = [s for s in DEFAULT_GEOMETRIC_LADDER if s <= max_num_seqs]
     if not ladder:
         ladder = [1]
@@ -32,15 +39,18 @@ def plan_musa_cudagraph_config(
     if prefer_full_decode_only:
         # FULL_DECODE_ONLY creates 1 graph per capture size (total <= 15 << 1900),
         # avoids piecewise fragmentation, and keeps MUSA native C++ RMSNorm/FP8 ops active.
-        return "FULL_DECODE_ONLY", ladder
+        return "FULL_DECODE_ONLY", ladder[:safe_cap]
 
     # Under FULL_AND_PIECEWISE, total live graphs ~= (num_layers + 1) * len(sizes).
     max_sizes = max(1, safe_cap // max(1, num_hidden_layers + 1))
     if len(ladder) > max_sizes:
-        # Keep endpoints and evenly subsample geometric ladder
-        indices = sorted({0, len(ladder) - 1} | {
-            int(round(i * (len(ladder) - 1) / (max_sizes - 1)))
-            for i in range(max_sizes)
-        })
-        ladder = [ladder[i] for i in indices][:max_sizes]
+        if max_sizes == 1:
+            ladder = [ladder[0]]
+        else:
+            # Keep endpoints and evenly subsample geometric ladder
+            indices = sorted({0, len(ladder) - 1} | {
+                int(round(i * (len(ladder) - 1) / (max_sizes - 1)))
+                for i in range(max_sizes)
+            })
+            ladder = [ladder[i] for i in indices][:max_sizes]
     return "FULL_AND_PIECEWISE", ladder

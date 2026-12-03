@@ -209,12 +209,24 @@ __device__ __forceinline__ float warp_reduce_sum(float val) {
   return val;
 }
 
+// Saturate to FP8 E4M3 finite range matching vllm::float_to_fp8 (fmax(-448, fmin(x, 448))).
+// Explicitly maps NaN (e.g. inf/inf on extreme finite BF16 inputs) to 448.0f instead of FP8 NaN (0x7f).
+__device__ __forceinline__ float clamp_fp8_e4m3_finite(float x) {
+  return (x != x) ? 448.0f : fmaxf(-448.0f, fminf(x, 448.0f));
+}
+
 // Pack 8 FP32 values scaled by inv_scale into uint64_t of 8x FP8 E4M3
 __device__ __forceinline__ uint64_t pack_fp8x8(const float vals[8], float inv_scale) {
-  const float4 f0 = make_float4(vals[0] * inv_scale, vals[1] * inv_scale,
-                                vals[2] * inv_scale, vals[3] * inv_scale);
-  const float4 f1 = make_float4(vals[4] * inv_scale, vals[5] * inv_scale,
-                                vals[6] * inv_scale, vals[7] * inv_scale);
+  const float4 f0 = make_float4(
+      clamp_fp8_e4m3_finite(vals[0] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[1] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[2] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[3] * inv_scale));
+  const float4 f1 = make_float4(
+      clamp_fp8_e4m3_finite(vals[4] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[5] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[6] * inv_scale),
+      clamp_fp8_e4m3_finite(vals[7] * inv_scale));
   const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
   const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
   return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);
@@ -222,10 +234,16 @@ __device__ __forceinline__ uint64_t pack_fp8x8(const float vals[8], float inv_sc
 
 // Exact-division FP8 E4M3 packing matching vllm::ScaledQuant<fp8_e4m3fn, false> (x / scale)
 __device__ __forceinline__ uint64_t pack_fp8x8_div(const float vals[8], float scale) {
-  const float4 f0 = make_float4(vals[0] / scale, vals[1] / scale,
-                                vals[2] / scale, vals[3] / scale);
-  const float4 f1 = make_float4(vals[4] / scale, vals[5] / scale,
-                                vals[6] / scale, vals[7] / scale);
+  const float4 f0 = make_float4(
+      clamp_fp8_e4m3_finite(vals[0] / scale),
+      clamp_fp8_e4m3_finite(vals[1] / scale),
+      clamp_fp8_e4m3_finite(vals[2] / scale),
+      clamp_fp8_e4m3_finite(vals[3] / scale));
+  const float4 f1 = make_float4(
+      clamp_fp8_e4m3_finite(vals[4] / scale),
+      clamp_fp8_e4m3_finite(vals[5] / scale),
+      clamp_fp8_e4m3_finite(vals[6] / scale),
+      clamp_fp8_e4m3_finite(vals[7] / scale));
   const uint32_t q0 = __musa_cvt_float4_to_fp8x4(f0, __MT_SATFINITE, __MT_E4M3);
   const uint32_t q1 = __musa_cvt_float4_to_fp8x4(f1, __MT_SATFINITE, __MT_E4M3);
   return static_cast<uint64_t>(q0) | (static_cast<uint64_t>(q1) << 32);

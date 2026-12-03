@@ -180,9 +180,28 @@ def verify_all() -> dict:
     cm_bq, cm_bs = moe_fusion.fused_silu_mul_fp8_block_quant(x_cm, group_size=128, eps=1e-10, is_scale_transposed=True, min_scale=1e-10 / 448.0, narrow_silu_mul=True)
     assert torch.equal(cm_aq.view(torch.uint8), cm_bq.view(torch.uint8)), "colmajor FP8 bit mismatch"
     assert torch.equal(cm_as, cm_bs.T), "colmajor scale mismatch"
+    # Extreme finite BF16 Cartesian product (0 NaNs and bit-exact vs stock _C)
+    bf16_max = torch.finfo(torch.bfloat16).max
+    ext_vals = [-bf16_max, -1e20, -200.0, -89.0, -10.0, -0.0, 0.0, 10.0, 89.0, 200.0, 1e20, bf16_max]
+    ext_pairs = [(gv, uv) for gv in ext_vals for uv in ext_vals]
+    ext_g = torch.zeros((len(ext_pairs), 128), dtype=torch.bfloat16)
+    ext_u = torch.zeros((len(ext_pairs), 128), dtype=torch.bfloat16)
+    for idx, (gv, uv) in enumerate(ext_pairs):
+        ext_g[idx, 0] = gv
+        ext_u[idx, 0] = uv
+    ext_x = torch.cat([ext_g, ext_u], dim=1).to(DEVICE)
+    ext_rq = torch.empty((len(ext_pairs), 128), device=DEVICE, dtype=torch.float8_e4m3fn)
+    ext_rs = torch.empty((len(ext_pairs), 1), device=DEVICE, dtype=torch.float32)
+    torch.ops._C.silu_and_mul_per_block_quant(ext_rq, ext_x, ext_rs, 128, None, False)
+    ext_oq, ext_os = moe_fusion.fused_silu_mul_fp8_block_quant(ext_x, group_size=128, narrow_silu_mul=False)
+    assert not torch.isnan(ext_oq.float()).any(), "NaN produced on extreme finite BF16 input!"
+    assert not torch.isnan(ext_os).any(), "NaN scale produced on extreme finite BF16 input!"
+    assert torch.equal(ext_rq.view(torch.uint8), ext_oq.view(torch.uint8)), "Extreme finite BF16 FP8 mismatch vs _C!"
+    assert torch.equal(ext_rs, ext_os), "Extreme finite BF16 scale mismatch vs _C!"
     report["fused_silu_mul_fp8_block_quant"]["edge_cases_bit_exact"] = True
     report["fused_silu_mul_fp8_block_quant"]["colmajor_bit_exact"] = True
-    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, edge_cases=0-bit-diff, colmajor=bit-exact, graph=bit-exact")
+    report["fused_silu_mul_fp8_block_quant"]["extreme_finite_bf16_zero_nan"] = True
+    print(f"  [PASS] Kernel 2: scale_rel={max_s_rel:.2e}, deq_cos={min_deq_cos:.6f}, edge_cases=0-bit-diff, extreme_bf16=0-nan, colmajor=bit-exact, graph=bit-exact")
 
     # --- Kernel 3: fused_add_rmsnorm_fp8_group_quant ---
     max_s_rel3, min_q_cos3, min_res_cos3, min_bf16_cos3 = 0.0, 1.0, 1.0, 1.0
