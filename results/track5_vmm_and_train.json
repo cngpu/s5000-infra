@@ -1,0 +1,565 @@
+{
+  "recorded_utc": "2026-12-04T18:41:11+00:00",
+  "musa_runtime": "5.2.0",
+  "vllm": "0.24.1.dev0+g5f6c8161f.d20260915",
+  "training_timing": {
+    "iterations_per_round": 30,
+    "rounds": 3,
+    "warmup_iterations": 3,
+    "statistic": "median synchronized wall-clock ms per iteration"
+  },
+  "training": {
+    "device": "MTT S5000",
+    "torch": "2.11.0.post2",
+    "torch_musa": "2.11.0.post2+7896673",
+    "visible_devices": "5,6",
+    "device_index": 1,
+    "metrics": {
+      "swiglu": [
+        {
+          "dtype": "torch.bfloat16",
+          "shape": [
+            4096,
+            4096
+          ],
+          "eager_ms": 0.3416502848267555,
+          "native_ms": 0.20683355008562407,
+          "speedup": 1.6518127000446523,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0625,
+            0.0625,
+            0.0625
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.bfloat16",
+          "shape": [
+            1025,
+            1537
+          ],
+          "eager_ms": 0.1557547909518083,
+          "native_ms": 0.1663338082532088,
+          "speedup": 0.936398875174576,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0625,
+            0.0625,
+            0.0625
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float16",
+          "shape": [
+            4096,
+            4096
+          ],
+          "eager_ms": 0.3360772505402565,
+          "native_ms": 0.2078008217116197,
+          "speedup": 1.6173047236870666,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0078125,
+            0.0078125,
+            0.0078125
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float16",
+          "shape": [
+            1025,
+            1537
+          ],
+          "eager_ms": 0.1570603810250759,
+          "native_ms": 0.16569215804338455,
+          "speedup": 0.9479047341754792,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0078125,
+            0.0078125,
+            0.0078125
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float32",
+          "shape": [
+            4096,
+            4096
+          ],
+          "eager_ms": 0.6740853811303774,
+          "native_ms": 0.4411350314815839,
+          "speedup": 1.528070393472069,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            1.9073486328125e-06,
+            2.86102294921875e-06,
+            1.430511474609375e-06
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float32",
+          "shape": [
+            1025,
+            1537
+          ],
+          "eager_ms": 0.15662132451931635,
+          "native_ms": 0.1637683560450872,
+          "speedup": 0.9563588980290967,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            1.430511474609375e-06,
+            9.5367431640625e-07,
+            1.430511474609375e-06
+          ],
+          "bitwise_equal_to_eager": false
+        }
+      ],
+      "vision_rope": [
+        {
+          "dtype": "torch.bfloat16",
+          "q_shape": [
+            4096,
+            16,
+            128
+          ],
+          "k_shape": [
+            4096,
+            8,
+            128
+          ],
+          "eager_ms": 0.9635156020522118,
+          "native_ms": 0.3242480879028638,
+          "speedup": 2.971538269613037,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.03125,
+            0.03125
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.bfloat16",
+          "q_shape": [
+            2,
+            1025,
+            12,
+            64
+          ],
+          "k_shape": [
+            2,
+            1025,
+            6,
+            64
+          ],
+          "eager_ms": 0.8016141131520271,
+          "native_ms": 0.23894359668095908,
+          "speedup": 3.3548256755436463,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.03125,
+            0.03125
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float16",
+          "q_shape": [
+            4096,
+            16,
+            128
+          ],
+          "k_shape": [
+            4096,
+            8,
+            128
+          ],
+          "eager_ms": 0.9690234748025736,
+          "native_ms": 0.28534848242998123,
+          "speedup": 3.3959300100372967,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.00390625,
+            0.00390625
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float16",
+          "q_shape": [
+            2,
+            1025,
+            12,
+            64
+          ],
+          "k_shape": [
+            2,
+            1025,
+            6,
+            64
+          ],
+          "eager_ms": 0.7972871884703636,
+          "native_ms": 0.23693169156710306,
+          "speedup": 3.365050843122683,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.00390625,
+            0.00390625
+          ],
+          "bitwise_equal_to_eager": false
+        },
+        {
+          "dtype": "torch.float32",
+          "q_shape": [
+            4096,
+            16,
+            128
+          ],
+          "k_shape": [
+            4096,
+            8,
+            128
+          ],
+          "eager_ms": 0.8125287170211474,
+          "native_ms": 0.28561723108092946,
+          "speedup": 2.844816868877627,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bitwise_equal_to_eager": true
+        },
+        {
+          "dtype": "torch.float32",
+          "q_shape": [
+            2,
+            1025,
+            12,
+            64
+          ],
+          "k_shape": [
+            2,
+            1025,
+            6,
+            64
+          ],
+          "eager_ms": 0.5852893926203251,
+          "native_ms": 0.2357530097166697,
+          "speedup": 2.4826380512542836,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bitwise_equal_to_eager": true
+        }
+      ],
+      "grouped_gemm": [
+        {
+          "dtype": "torch.bfloat16",
+          "input_shape": [
+            2022,
+            1024
+          ],
+          "weight_shape": [
+            8,
+            768,
+            1024
+          ],
+          "expert_counts": [
+            253,
+            127,
+            0,
+            300,
+            279,
+            100,
+            142,
+            821
+          ],
+          "eager_ms": 1.0521904254953067,
+          "native_ms": 0.8795089398821195,
+          "speedup": 1.196338522308064,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bitwise_equal_to_eager": true,
+          "primitives": {
+            "per_expert": {
+              "fwd": {
+                "ms": 0.24346187710762024,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "dgrad": {
+                "ms": 0.2234937623143196,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.23708042378226915,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            },
+            "torch_grouped_mm": {
+              "fwd": {
+                "ms": 0.2709881712992986,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "dgrad": {
+                "ms": 0.23290434231360754,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.25897156447172165,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            },
+            "mate_mubin": {
+              "fwd": {
+                "ms": 0.033391608546177544,
+                "bitwise_equal": false,
+                "max_abs": 0.5
+              },
+              "dgrad": {
+                "ms": 0.02872680003444354,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.07512988522648811,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            }
+          }
+        },
+        {
+          "dtype": "torch.bfloat16",
+          "input_shape": [
+            2022,
+            2048
+          ],
+          "weight_shape": [
+            8,
+            1536,
+            2048
+          ],
+          "expert_counts": [
+            253,
+            127,
+            0,
+            300,
+            279,
+            100,
+            142,
+            821
+          ],
+          "eager_ms": 1.0518784634768963,
+          "native_ms": 0.9688407182693481,
+          "speedup": 1.0857083560194285,
+          "max_abs_vs_eager_outputs_then_gradients": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bitwise_equal_to_eager": true,
+          "primitives": {
+            "per_expert": {
+              "fwd": {
+                "ms": 0.2396313784023126,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "dgrad": {
+                "ms": 0.21891637394825617,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.2364917037387689,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            },
+            "torch_grouped_mm": {
+              "fwd": {
+                "ms": 0.29876045882701874,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "dgrad": {
+                "ms": 0.28396450604001683,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.2777089054385821,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            },
+            "mate_mubin": {
+              "fwd": {
+                "ms": 0.09214095771312714,
+                "bitwise_equal": false,
+                "max_abs": 0.5
+              },
+              "dgrad": {
+                "ms": 0.07293963183959325,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              },
+              "wgrad": {
+                "ms": 0.17786563063661257,
+                "bitwise_equal": true,
+                "max_abs": 0.0
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "standalone_vmm": {
+    "device": "MTT S5000",
+    "torch": "2.11.0.post2",
+    "torch_musa": "2.11.0.post2+7896673",
+    "visible_devices": "5,6",
+    "device_index": 1,
+    "metrics": {
+      "weight_mib": 256,
+      "kv_cache_mib": 256,
+      "graph_output_bytes": 4194304,
+      "graph_recaptures": 0,
+      "level1": {
+        "sleep_ms": 52.75334510952234,
+        "wake_ms": 5.594688467681408,
+        "freed_gib": 0.50042724609375,
+        "free_gib_before_sleep": 78.6094741821289,
+        "free_gib_after_wake": 78.6089859008789,
+        "graph_byte_differences": 0
+      },
+      "level2": {
+        "sleep_ms": 0.688508152961731,
+        "wake_ms": 1.463189721107483,
+        "freed_gib": 0.50091552734375,
+        "free_gib_before_sleep": 78.6089859008789,
+        "free_gib_after_wake": 78.6089859008789,
+        "graph_byte_differences": 0
+      }
+    }
+  },
+  "live_vllm": {
+    "device": "MTT S5000",
+    "torch": "2.11.0.post2",
+    "torch_musa": "2.11.0.post2+7896673",
+    "visible_devices": "5",
+    "device_index": 0,
+    "metrics": {
+      "model": "Qwen3-30B-A3B-FP8",
+      "tensor_parallel_size": 1,
+      "prompt": "The capital of France is",
+      "token_ids_before": [
+        12095,
+        13,
+        576,
+        6722,
+        315,
+        279,
+        3639,
+        15072,
+        374,
+        7148,
+        13,
+        576
+      ],
+      "graphs_before_sleep": 100,
+      "level1": {
+        "sleep_ms": 8049.887259490788,
+        "wake_ms": 709.6347408369184,
+        "freed_gib": 49.23162841796875,
+        "free_gib_before_sleep": 29.118690490722656,
+        "free_gib_after_wake": 29.04126739501953,
+        "token_ids_after": [
+          12095,
+          13,
+          576,
+          6722,
+          315,
+          279,
+          3639,
+          15072,
+          374,
+          7148,
+          13,
+          576
+        ],
+        "greedy_tokens_equal": true,
+        "graph_recaptures": 0
+      },
+      "level2": {
+        "sleep_ms": 81.00475091487169,
+        "wake_ms": 168.60846616327763,
+        "freed_gib": 49.309051513671875,
+        "free_gib_before_sleep": 29.04126739501953,
+        "free_gib_after_wake": 29.04126739501953,
+        "reload_weights_ms": 27397.96374551952,
+        "token_ids_after": [
+          12095,
+          13,
+          576,
+          6722,
+          315,
+          279,
+          3639,
+          15072,
+          374,
+          7148,
+          13,
+          576
+        ],
+        "greedy_tokens_equal": true,
+        "graph_recaptures": 0
+      }
+    }
+  },
+  "grouped_gemm_selection": {
+    "selected": "torch._grouped_mm",
+    "reason": "Forward, input gradient and weight gradient were bitwise equal to per-expert matmul. MATE MUBIN forward differed.",
+    "mublaslt_grouped_probe": {
+      "physical_gpu": 6,
+      "dtype": "bfloat16",
+      "operation": "mublasLtMatmulAlgoGetHeuristic",
+      "status": "MUBLAS_STATUS_INVALID_VALUE (3)",
+      "timing_ms": null
+    }
+  },
+  "verification": {
+    "pytest": {
+      "passed": 71,
+      "warnings": 19,
+      "elapsed_seconds": 79.39,
+      "visible_devices": "5,6"
+    },
+    "veomni_expert_parallel": {
+      "visible_devices": "5,6,7",
+      "physical_gpus": [
+        6,
+        7
+      ],
+      "ep_size": 2,
+      "forward_and_all_gradients_match_fp32_reference": true
+    }
+  }
+}
