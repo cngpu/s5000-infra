@@ -1,0 +1,337 @@
+diff --git a/python/sglang/jit_kernel/csrc/hicache.cuh b/python/sglang/jit_kernel/csrc/hicache.cuh
+index ae29706..b3b2c1c 100644
+--- a/python/sglang/jit_kernel/csrc/hicache.cuh
++++ b/python/sglang/jit_kernel/csrc/hicache.cuh
+@@ -35,6 +35,31 @@ inline constexpr auto get_mem_package() {
+ template <int kUnit>
+ using PackageType = decltype(get_mem_package<kUnit>());
+ 
++#if defined(__MUSACC__) || defined(__MUSA_ARCH__)
++
++SGL_DEVICE uint1 load_nc(const uint1* __restrict__ src) {
++#ifdef S5000_HICACHE_LDG
++  return uint1{__ldg(&src->x)};
++#else
++  return *src;
++#endif
++}
++
++template <typename T>
++SGL_DEVICE T load_nc(const T* __restrict__ src) {
++#ifdef S5000_HICACHE_LDG
++  return __ldg(src);
++#else
++  return *src;
++#endif
++}
++
++template <typename T>
++SGL_DEVICE void store_nc(T* __restrict__ dst, const T& value) {
++  *dst = value;
++}
++
++#else
+ SGL_DEVICE uint1 load_nc(const uint1* __restrict__ src) {
+   uint32_t tmp;
+   asm volatile("ld.global.L1::no_allocate.b32 %0,[%1];" : "=r"(tmp) : "l"(src));
+@@ -74,6 +99,7 @@ SGL_DEVICE void store_nc(uint4* __restrict__ dst, const uint4& value) {
+   asm volatile(
+       "st.global.L1::no_allocate.v4.b32 [%0],{%1,%2,%3,%4};" ::"l"(dst), "r"(tmp0), "r"(tmp1), "r"(tmp2), "r"(tmp3));
+ }
++#endif
+ 
+ }  // namespace details
+ 
+@@ -119,6 +145,58 @@ SGL_DEVICE void store_vec(void* __restrict__ dst, const Storage& vec) {
+ 
+ namespace {
+ 
++#if defined(__MUSACC__) || defined(__MUSA_ARCH__)
++#define SGL_HICACHE_CACHE_DEVICES kDLExtDev, kDLCPU
++constexpr auto kHiCacheDevice = kDLExtDev;
++
++struct MusaDeviceGuard {
++  int prev_device = -1;
++  bool switched = false;
++
++  explicit MusaDeviceGuard(int target_device) {
++    host::RuntimeDeviceCheck(::musaGetDevice(&prev_device));
++    if (prev_device != target_device) {
++      host::RuntimeDeviceCheck(::musaSetDevice(target_device));
++      switched = true;
++    }
++  }
++
++  ~MusaDeviceGuard() {
++    if (switched) {
++      (void)::musaSetDevice(prev_device);
++    }
++  }
++
++  MusaDeviceGuard(const MusaDeviceGuard&) = delete;
++  MusaDeviceGuard& operator=(const MusaDeviceGuard&) = delete;
++};
++#else
++#define SGL_HICACHE_CACHE_DEVICES kDLCUDA, kDLCUDAHost, kDLCPU
++constexpr auto kHiCacheDevice = kDLCUDA;
++
++struct MusaDeviceGuard {
++  explicit MusaDeviceGuard(int) {}
++};
++#endif
++
++inline void verify_hicache_tensor_device(
++    const tvm::ffi::TensorView& tv,
++    const DLDevice& expected_device,
++    const char* name) {
++  const auto dev = tv.device();
++  if (dev.device_type == kHiCacheDevice) {
++    host::RuntimeCheck(
++        dev.device_id == expected_device.device_id,
++        "HicacheKernel: ",
++        name,
++        " device_id (",
++        dev.device_id,
++        ") does not match indices device_id (",
++        expected_device.device_id,
++        ").");
++  }
++}
++
+ #define SGL_HICACHE_KERNEL __global__ __launch_bounds__(kBlockSize, 1)
+ 
+ struct HicacheKernelParams {
+@@ -254,18 +332,18 @@ struct HiCacheKernel {
+     TensorMatcher({-1, D})  //
+         .with_strides({N, 1})
+         .with_dtype(cache_dtype)
+-        .with_device<kDLCUDA, kDLCUDAHost, kDLCPU>()
++        .with_device<SGL_HICACHE_CACHE_DEVICES>()
+         .verify(k_cache_src)
+         .verify(v_cache_src);
+     TensorMatcher({-1, D})  //
+         .with_strides({M, 1})
+         .with_dtype(cache_dtype)
+-        .with_device<kDLCUDA, kDLCUDAHost, kDLCPU>()
++        .with_device<SGL_HICACHE_CACHE_DEVICES>()
+         .verify(k_cache_dst)
+         .verify(v_cache_dst);
+     TensorMatcher({L})  //
+         .with_dtype<int32_t, int64_t>(indices_dtype)
+-        .with_device<kDLCUDA>(indices_device)
++        .with_device<kHiCacheDevice>(indices_device)
+         .verify(indices_src)
+         .verify(indices_dst);
+ 
+@@ -274,6 +352,12 @@ struct HiCacheKernel {
+     const auto element_bytes = D.unwrap() * dtype_size;
+     RuntimeCheck(kElementSize == element_bytes, "HicacheKernel: cache dimension mismatch.");
+ 
++    const auto device = indices_device.unwrap();
++    verify_hicache_tensor_device(k_cache_src, device, "k_cache_src");
++    verify_hicache_tensor_device(v_cache_src, device, "v_cache_src");
++    verify_hicache_tensor_device(k_cache_dst, device, "k_cache_dst");
++    verify_hicache_tensor_device(v_cache_dst, device, "v_cache_dst");
++
+     const auto k_cache_dst_ptr = k_cache_dst.data_ptr();
+     const auto v_cache_dst_ptr = v_cache_dst.data_ptr();
+     const auto k_cache_src_ptr = k_cache_src.data_ptr();
+@@ -281,10 +365,10 @@ struct HiCacheKernel {
+     const auto indices_dst_ptr = indices_dst.data_ptr();
+     const auto indices_src_ptr = indices_src.data_ptr();
+     const auto length = static_cast<uint32_t>(L.unwrap());
++    if (length == 0) return;
+     const auto kv_cache_src_stride = static_cast<int64_t>(N.unwrap() * dtype_size);
+     const auto kv_cache_dst_stride = static_cast<int64_t>(M.unwrap() * dtype_size);
+     const auto use_int32 = indices_dtype.unwrap().bits == 32;
+-    const auto device = indices_device.unwrap();
+ 
+     constexpr auto kWorkersPerBlock = kBlockSize / (device::kWarpThreads / kUnroll);
+     const auto num_blocks = std::min(div_ceil(length, kWorkersPerBlock), kBlockQuota);
+@@ -300,6 +384,7 @@ struct HiCacheKernel {
+         .length = length,
+     };
+     const auto kernel = use_int32 ? kernel_one<int32_t> : kernel_one<int64_t>;
++    MusaDeviceGuard device_guard(device.device_id);
+     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
+   }
+ 
+@@ -321,14 +406,14 @@ struct HiCacheKernel {
+ 
+     TensorMatcher({N})  //
+         .with_dtype<uint64_t>()
+-        .with_device<kDLCUDA>(device_)
++        .with_device<kHiCacheDevice>(device_)
+         .verify(k_ptr_src)
+         .verify(v_ptr_src)
+         .verify(k_ptr_dst)
+         .verify(v_ptr_dst);
+     TensorMatcher({L})  //
+         .with_dtype<int32_t, int64_t>(dtype_)
+-        .with_device<kDLCUDA>(device_)
++        .with_device<kHiCacheDevice>(device_)
+         .verify(indices_src)
+         .verify(indices_dst);
+ 
+@@ -340,6 +425,7 @@ struct HiCacheKernel {
+     const auto indices_dst_ptr = indices_dst.data_ptr();
+     const auto indices_src_ptr = indices_src.data_ptr();
+     const auto length = static_cast<uint32_t>(L.unwrap());
++    if (length == 0) return;
+     const auto use_int32 = dtype_.unwrap().bits == 32;
+     const auto device = device_.unwrap();
+ 
+@@ -358,6 +444,7 @@ struct HiCacheKernel {
+         .num_layers = static_cast<uint32_t>(N.unwrap()),
+     };
+     const auto kernel = use_int32 ? kernel_all<int32_t> : kernel_all<int64_t>;
++    MusaDeviceGuard device_guard(device.device_id);
+     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
+   }
+ 
+@@ -379,16 +466,16 @@ struct HiCacheKernel {
+     TensorMatcher({-1, D})  //
+         .with_strides({N, 1})
+         .with_dtype(cache_dtype)
+-        .with_device<kDLCUDA, kDLCUDAHost, kDLCPU>()
++        .with_device<SGL_HICACHE_CACHE_DEVICES>()
+         .verify(cache_src);
+     TensorMatcher({-1, D})  //
+         .with_strides({M, 1})
+         .with_dtype(cache_dtype)
+-        .with_device<kDLCUDA, kDLCUDAHost, kDLCPU>()
++        .with_device<SGL_HICACHE_CACHE_DEVICES>()
+         .verify(cache_dst);
+     TensorMatcher({L})  //
+         .with_dtype<int32_t, int64_t>(indices_dtype)
+-        .with_device<kDLCUDA>(indices_device)
++        .with_device<kHiCacheDevice>(indices_device)
+         .verify(indices_src)
+         .verify(indices_dst);
+ 
+@@ -396,15 +483,19 @@ struct HiCacheKernel {
+     const auto element_bytes = D.unwrap() * dtype_size;
+     RuntimeCheck(kElementSize == element_bytes, "HicacheKernel MLA: cache dimension mismatch.");
+ 
++    const auto device = indices_device.unwrap();
++    verify_hicache_tensor_device(cache_src, device, "cache_src");
++    verify_hicache_tensor_device(cache_dst, device, "cache_dst");
++
+     const auto cache_dst_ptr = cache_dst.data_ptr();
+     const auto cache_src_ptr = cache_src.data_ptr();
+     const auto indices_dst_ptr = indices_dst.data_ptr();
+     const auto indices_src_ptr = indices_src.data_ptr();
+     const auto length = static_cast<uint32_t>(L.unwrap());
++    if (length == 0) return;
+     const auto cache_src_stride = static_cast<int64_t>(N.unwrap() * dtype_size);
+     const auto cache_dst_stride = static_cast<int64_t>(M.unwrap() * dtype_size);
+     const auto use_int32 = indices_dtype.unwrap().bits == 32;
+-    const auto device = indices_device.unwrap();
+ 
+     constexpr auto kWorkersPerBlock = kBlockSize / (device::kWarpThreads / kUnroll);
+     const auto num_blocks = std::min(div_ceil(length, kWorkersPerBlock), kBlockQuota);
+@@ -420,6 +511,7 @@ struct HiCacheKernel {
+         .length = length,
+     };
+     const auto kernel = use_int32 ? kernel_one_mla<int32_t> : kernel_one_mla<int64_t>;
++    MusaDeviceGuard device_guard(device.device_id);
+     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
+   }
+ 
+@@ -439,12 +531,12 @@ struct HiCacheKernel {
+ 
+     TensorMatcher({N})  //
+         .with_dtype<uint64_t>()
+-        .with_device<kDLCUDA>(device_)
++        .with_device<kHiCacheDevice>(device_)
+         .verify(ptr_src)
+         .verify(ptr_dst);
+     TensorMatcher({L})  //
+         .with_dtype<int32_t, int64_t>(dtype_)
+-        .with_device<kDLCUDA>(device_)
++        .with_device<kHiCacheDevice>(device_)
+         .verify(indices_src)
+         .verify(indices_dst);
+ 
+@@ -453,6 +545,7 @@ struct HiCacheKernel {
+     const auto indices_dst_ptr = indices_dst.data_ptr();
+     const auto indices_src_ptr = indices_src.data_ptr();
+     const auto length = static_cast<uint32_t>(L.unwrap());
++    if (length == 0) return;
+     const auto use_int32 = dtype_.unwrap().bits == 32;
+     const auto device = device_.unwrap();
+ 
+@@ -471,10 +564,12 @@ struct HiCacheKernel {
+         .num_layers = static_cast<uint32_t>(N.unwrap()),
+     };
+     const auto kernel = use_int32 ? kernel_all_mla<int32_t> : kernel_all_mla<int64_t>;
++    MusaDeviceGuard device_guard(device.device_id);
+     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
+   }
+ };
+ 
+ #undef SGL_HICACHE_KERNEL
++#undef SGL_HICACHE_CACHE_DEVICES
+ 
+ }  // namespace
+diff --git a/python/sglang/jit_kernel/tests/test_hicache.py b/python/sglang/jit_kernel/tests/test_hicache.py
+index b6059b2..2c3aba4 100644
+--- a/python/sglang/jit_kernel/tests/test_hicache.py
++++ b/python/sglang/jit_kernel/tests/test_hicache.py
+@@ -10,18 +10,18 @@ from sglang.srt.mem_cache.memory_pool_host import (
+     MLATokenToKVPoolHost,
+     alloc_with_pin_memory,
+ )
+-from sglang.srt.utils import is_cuda, is_hip, is_npu, is_xpu
++from sglang.srt.utils import is_cuda, is_hip, is_musa, is_npu, is_xpu
+ from sglang.test.ci.ci_register import register_cuda_ci
+ 
+ register_cuda_ci(est_time=10, suite="stage-b-kernel-unit-1-gpu-large")
+ register_cuda_ci(est_time=120, suite="nightly-kernel-1-gpu", nightly=True)
+ 
+ pytestmark = pytest.mark.skipif(
+-    not torch.cuda.is_available()
++    not (torch.musa.is_available() if is_musa() else torch.cuda.is_available())
+     or is_npu()
+     or is_xpu()
+-    or not (is_cuda() or is_hip()),
+-    reason="HiCache JIT tests require CUDA/ROCm.",
++    or not (is_cuda() or is_hip() or is_musa()),
++    reason="HiCache JIT tests require CUDA/ROCm/MUSA.",
+ )
+ 
+ DEVICE = "cuda"
+diff --git a/python/sglang/srt/mem_cache/memory_pool_host.py b/python/sglang/srt/mem_cache/memory_pool_host.py
+index c8d3b9a..73706a7 100644
+--- a/python/sglang/srt/mem_cache/memory_pool_host.py
++++ b/python/sglang/srt/mem_cache/memory_pool_host.py
+@@ -37,9 +37,9 @@ from sglang.srt.mem_cache.memory_pool import (
+     MLATokenToKVPool,
+     NSATokenToKVPool,
+ )
+-from sglang.srt.utils import is_cuda, is_mps, is_npu, is_xpu
++from sglang.srt.utils import is_cuda, is_mps, is_musa, is_npu, is_xpu
+ 
+-_is_cuda = is_cuda()
++_supports_hicache_jit = is_cuda() or is_musa()
+ _is_npu = is_npu()
+ _is_xpu = is_xpu()
+ _is_mps = is_mps()
+@@ -313,7 +313,7 @@ class MHATokenToKVPoolHost(HostKVCache):
+             allocator_type,
+         )
+         self.element_dim = self.device_pool.head_num * self.device_pool.head_dim
+-        self.can_use_jit = _is_cuda and can_use_hicache_jit_kernel(
++        self.can_use_jit = _supports_hicache_jit and can_use_hicache_jit_kernel(
+             element_size=self.element_dim * self.dtype.itemsize
+         )
+ 
+@@ -811,7 +811,7 @@ class MLATokenToKVPoolHost(HostKVCache):
+             device,
+             allocator_type,
+         )
+-        self.can_use_jit = _is_cuda and can_use_hicache_jit_kernel(
++        self.can_use_jit = _supports_hicache_jit and can_use_hicache_jit_kernel(
+             element_size=self.kv_cache_dim * self.dtype.itemsize
+         )
+ 
