@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import argparse
 import ctypes as C
+import datetime as dt
+import hashlib
 import json
 import multiprocessing as mp
 import os
+import re
 import signal
 import socket
 import statistics
@@ -23,7 +26,7 @@ def stats(samples, size):
     return {
         "median_us": median * 1e6,
         "p95_us": sorted(samples)[int(0.95 * (len(samples) - 1))] * 1e6,
-        "GB_per_s": size / median / 1e9,
+        "GB_per_s": size / median / 1e9 if size > 0 else 0.0,
         "samples": len(samples),
     }
 
@@ -157,6 +160,11 @@ def hicache_case(
                     0, cached_ids[target.device.type][1], selected.to(target.device)
                 )
 
+    def reset():
+        for target in targets:
+            target.fill_(-1)
+        torch.musa.synchronize()
+
     def verify():
         torch.musa.synchronize()
         for target, reference in zip(targets, expected):
@@ -169,6 +177,7 @@ def hicache_case(
                 actual.contiguous().view(torch.uint8), reference.view(torch.uint8)
             )
 
+    verify.reset = reset
     size = count * width * first_src[0].element_size() * layers * planes
     return lambda: launch(*args), baseline, verify, size
 
@@ -217,8 +226,10 @@ def bench_hicache(repeats, device, block_quota):
                     "bytes": size,
                     "block_quota": block_quota,
                 }
+                verify.reset()
                 item["jit"] = measure(launch, torch.musa.synchronize, repeats, size)
                 verify()
+                verify.reset()
                 item["index_copy"] = measure(
                     baseline, torch.musa.synchronize, repeats, size
                 )
@@ -606,11 +617,50 @@ def bench_mooncake(protocol, hosts, nics, devices, repeats):
                 for size in sizes
                 for direction in ("write", "read")
             ]
+
+            batch_transfers = None
+            if protocol == "nvlink":
+                num_slices = 64
+                slice_bytes = 64 * 1024
+                total_bytes = num_slices * slice_bytes
+                srcs = [buf.pointer.value + i * slice_bytes for i in range(num_slices)]
+                dsts = [peer_ptr + i * slice_bytes for i in range(num_slices)]
+                lens = [slice_bytes] * num_slices
+                batch_transfers = []
+                for direction in ("write", "read"):
+                    buf.write(43 if direction == "write" else 0)
+                    parent.send(("fill", total_bytes, 0 if direction == "write" else 73))
+                    assert receive() == 0
+                    batch_fn = getattr(engine, f"batch_transfer_sync_{direction}")
+
+                    def run_batch():
+                        if batch_fn(address, srcs, dsts, lens) != 0:
+                            raise RuntimeError(
+                                f"nvlink batch {direction} ({num_slices}x{slice_bytes}) failed"
+                            )
+
+                    row = measure(run_batch, lambda: None, repeats, total_bytes)
+                    if direction == "write":
+                        parent.send(("verify", total_bytes, 43))
+                        differences = receive()
+                    else:
+                        differences = buf.differences(total_bytes, 73)
+                    assert differences == 0, (protocol, "batch", direction, differences)
+                    batch_transfers.append(
+                        dict(
+                            row,
+                            direction=direction,
+                            slices=num_slices,
+                            slice_bytes=slice_bytes,
+                            bytes=total_bytes,
+                            byte_differences=differences,
+                        )
+                    )
         finally:
             engine.unregister_memory(buf.pointer.value)
             del engine
             buf.close()
-        return {
+        result_obj = {
             "binding": binding.__file__,
             "hosts": hosts,
             "nics": nics,
@@ -618,6 +668,9 @@ def bench_mooncake(protocol, hosts, nics, devices, repeats):
             "protocol": protocol,
             "transfers": output,
         }
+        if batch_transfers is not None:
+            result_obj["batch_transfers"] = batch_transfers
+        return result_obj
     finally:
         if worker.is_alive():
             try:
@@ -648,9 +701,36 @@ def bench_sglang(model, work_dir, repeats):
     env.setdefault("MATE_WORKSPACE_BASE", str(work_dir / "mate"))
     env.setdefault("MATE_MUBIN_DIR", str(work_dir / "mate-mubin"))
 
-    with socket.socket() as reserved:
-        reserved.bind(("127.0.0.1", 0))
-        port = reserved.getsockname()[1]
+    try:
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(str(model))
+        prompt_a = tokenizer.encode(
+            "In computer architecture, hierarchical key-value caching moves prefix "
+            "attention states between high-bandwidth device memory and pinned host "
+            "memory so repeated prompts avoid redundant prefill computation. " * 26
+        )[:768]
+        prompt_b = tokenizer.encode(
+            "When designing distributed inference systems, low-latency collective "
+            "communication and non-blocking memory transfers keep accelerators "
+            "utilized across multi-node clusters and tensor parallel ranks. " * 28
+        )[:768]
+        assert len(prompt_a) == 768 and len(prompt_b) == 768
+    except Exception:  # noqa: BLE001
+        prompt_a = list(range(300, 300 + 768))
+        prompt_b = list(range(1300, 1300 + 768))
+
+    port = None
+    for candidate in range(30000, 49000):
+        with socket.socket() as reserved:
+            try:
+                reserved.bind(("127.0.0.1", candidate))
+                port = candidate
+                break
+            except OSError:
+                continue
+    if port is None:
+        raise RuntimeError("No free port available in 30000..49000 for SGLang server")
     base_url = f"http://127.0.0.1:{port}"
     log_path = work_dir / "server.log"
     options = [
@@ -700,14 +780,12 @@ def bench_sglang(model, work_dir, repeats):
             {"Content-Type": "application/json"},
         )
         start = time.perf_counter()
-        with urlopen(req, timeout=180) as response:
+        with urlopen(req, timeout=240) as response:
             decoded = json.load(response)
         elapsed = time.perf_counter() - start
-        meta = (
-            [reply["meta_info"] for reply in decoded]
-            if isinstance(decoded, list)
-            else [decoded["meta_info"]]
-        )
+        replies = decoded if isinstance(decoded, list) else [decoded]
+        meta = [reply["meta_info"] for reply in replies]
+        outputs = [reply.get("output_ids", reply.get("text")) for reply in replies]
         return {
             "seconds": elapsed,
             "completion_tokens": sum(m["completion_tokens"] for m in meta),
@@ -715,6 +793,7 @@ def bench_sglang(model, work_dir, repeats):
             "cache": [
                 m.get("cached_tokens_details", m.get("cached_tokens")) for m in meta
             ],
+            "outputs": outputs,
         }
 
     started = time.perf_counter()
@@ -747,40 +826,123 @@ def bench_sglang(model, work_dir, repeats):
                     f"SGLang failed to become ready (status={server.poll()}). See {log_path}"
                 )
 
-            cold = generate([1100] * 768, 16)
+            # 1. Cold prompt + eviction + cold-JIT host restore with exact greedy output check
+            cold_1 = generate(prompt_a, 16)
             ready_seconds = time.perf_counter() - started
             for token in range(1200, 1208):
                 generate([token] * 768, 8)
-            restored = generate([1100] * 768, 16)
-            throughputs = [
-                generate([[1500 + i] * 256 for i in range(4)], 32)
-                for _ in range(repeats)
+            restored_cold = generate(prompt_a, 16)
+            assert cold_1["completion_tokens"] == restored_cold["completion_tokens"] == 16
+            assert any(
+                isinstance(entry, dict) and entry.get("host", 0) > 0
+                for entry in restored_cold["cache"]
+            ), restored_cold
+            assert restored_cold["outputs"] == cold_1["outputs"], (
+                "HiCache restored output diverged from cold greedy generation!",
+                cold_1["outputs"],
+                restored_cold["outputs"],
+            )
+
+            # 2. Second prompt + eviction + warm host restore (post-JIT latency) with exact output check
+            cold_2 = generate(prompt_b, 16)
+            for token in range(1210, 1218):
+                generate([token] * 768, 8)
+            restored_warm = generate(prompt_b, 16)
+            assert cold_2["completion_tokens"] == restored_warm["completion_tokens"] == 16
+            assert any(
+                isinstance(entry, dict) and entry.get("host", 0) > 0
+                for entry in restored_warm["cache"]
+            ), restored_warm
+            assert restored_warm["outputs"] == cold_2["outputs"], (
+                "HiCache warm restored output diverged from cold greedy generation!",
+                cold_2["outputs"],
+                restored_warm["outputs"],
+            )
+
+            # 3. True uncached batch-4 throughput (distinct prompt tokens per repeat, 0 cache hit)
+            uncached_warmup = generate(
+                [[2000 + i * 300 + k for k in range(256)] for i in range(4)], 32
+            )
+            assert uncached_warmup["completion_tokens"] == 128
+            batch_4_uncached = []
+            for r in range(repeats):
+                row = generate(
+                    [
+                        [5000 + (r * 4 + i) * 300 + k for k in range(256)]
+                        for i in range(4)
+                    ],
+                    32,
+                )
+                assert row["completion_tokens"] == 128
+                for entry in row["cache"]:
+                    if isinstance(entry, dict):
+                        assert entry.get("device", 0) == 0 and entry.get("host", 0) == 0, row
+                    elif entry is not None:
+                        assert entry == 0, row
+                batch_4_uncached.append(row)
+
+            # 4. Prefix-cached batch-4 throughput (separated clearly from uncached)
+            cached_prompts = [
+                [3500 + i * 300 + k for k in range(256)] for i in range(4)
             ]
+            cached_warmup = generate(cached_prompts, 32)
+            assert cached_warmup["completion_tokens"] == 128
+            batch_4_prefix_cached = []
+            for _ in range(repeats):
+                row = generate(cached_prompts, 32)
+                assert row["completion_tokens"] == 128
+                batch_4_prefix_cached.append(row)
+
+            log_text = log_path.read_text()
             launches = sorted(
                 {
                     line.rsplit("S5000 HiCache ", 1)[-1].strip()
-                    for line in log_path.read_text().splitlines()
+                    for line in log_text.splitlines()
                     if "S5000 HiCache launch_" in line
                 }
             )
-            assert cold["completion_tokens"] == restored["completion_tokens"] == 16
-            assert any(
-                isinstance(entry, dict) and entry.get("host", 0) > 0
-                for entry in restored["cache"]
-            ), restored
-            assert all(row["completion_tokens"] == 128 for row in throughputs)
             assert {"launch_all executed", "launch_one executed"} <= set(launches), (
                 launches
             )
+
+            decode_bs = None
+            m_decode = re.search(r"Capture cuda graph bs (\[[^\]]+\])", log_text)
+            if m_decode:
+                decode_bs = json.loads(m_decode.group(1))
+            piecewise_tokens = None
+            m_pw = re.search(r"Capture cuda graph num tokens (\[[^\]]+\])", log_text)
+            if m_pw:
+                piecewise_tokens = json.loads(m_pw.group(1))
+            budget_warnings = [
+                line.strip()
+                for line in log_text.splitlines()
+                if "S5000 " in line and "graph budget" in line
+            ]
+
+            def strip_outputs(entry):
+                return {k: v for k, v in entry.items() if k != "outputs"}
+
             return {
                 "model": str(model),
                 "server_options": options,
                 "gemv_autotune_tokens": env.get("SGLANG_MUSA_GEMV_AUTOTUNE_TOKENS"),
                 "ready_and_first_request_seconds": ready_seconds,
-                "cold": cold,
-                "after_eviction": restored,
+                "cold": strip_outputs(cold_1),
+                "after_eviction_cold_jit": strip_outputs(restored_cold),
+                "after_eviction_warm": strip_outputs(restored_warm),
+                "exact_greedy_output_match": True,
                 "jit_launches": launches,
-                "batch_4": throughputs,
+                "decode_capture_batch_sizes": decode_bs,
+                "piecewise_capture_tokens": piecewise_tokens,
+                "graph_budget_warnings": budget_warnings,
+                "batch_4_uncached": [strip_outputs(r) for r in batch_4_uncached],
+                "batch_4_uncached_median_output_tokens_per_s": statistics.median(
+                    r["output_tokens_per_s"] for r in batch_4_uncached
+                ),
+                "batch_4_prefix_cached": [strip_outputs(r) for r in batch_4_prefix_cached],
+                "batch_4_prefix_cached_median_output_tokens_per_s": statistics.median(
+                    r["output_tokens_per_s"] for r in batch_4_prefix_cached
+                ),
             }
         finally:
             if server.poll() is None:
@@ -790,6 +952,70 @@ def bench_sglang(model, work_dir, repeats):
                 except subprocess.TimeoutExpired:
                     os.killpg(server.pid, signal.SIGKILL)
                     server.wait()
+
+
+def collect_environment(sglang_source: Path, mooncake_source: Path) -> dict:
+    import torch
+    import torch_musa  # noqa: F401
+
+    lib = C.CDLL("libmusart.so.5")
+    rt_ver = C.c_int(0)
+    lib.musaRuntimeGetVersion(C.byref(rt_ver))
+    major, minor = torch.musa.get_device_capability(0)
+
+    def git_out(repo: Path, *args: str) -> str | None:
+        if not (repo / ".git").exists():
+            return None
+        try:
+            return (
+                subprocess.check_output(["git", "-C", str(repo), *args], text=True)
+                .strip()
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
+    return {
+        "gpu_model": torch.musa.get_device_name(0),
+        "architecture": f"mp_{major}{minor}",
+        "musa_runtime": f"{rt_ver.value // 10000}.{(rt_ver.value % 10000) // 100}.{rt_ver.value % 100}",
+        "musa_runtime_get_version": rt_ver.value,
+        "torch": torch.__version__,
+        "sglang_branch": git_out(sglang_source, "rev-parse", "--abbrev-ref", "HEAD"),
+        "sglang_commit": git_out(sglang_source, "rev-parse", "HEAD"),
+        "mooncake_commit": git_out(mooncake_source, "rev-parse", "HEAD"),
+        "python": ".".join(map(str, sys.version_info[:3])),
+        "recorded_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+
+
+def assemble_results(
+    inputs: list[tuple[str, Path]],
+    *,
+    sglang_source: Path,
+    mooncake_source: Path,
+    mooncake_engine_path: Path | None,
+) -> dict:
+    benchmarks = {}
+    for key, path in inputs:
+        benchmarks[key] = json.loads(path.read_text())
+
+    verification = {}
+    if mooncake_engine_path is not None and mooncake_engine_path.is_file():
+        verification["mooncake_engine_sha256"] = hashlib.sha256(
+            mooncake_engine_path.read_bytes()
+        ).hexdigest()
+        readelf = subprocess.check_output(
+            ["readelf", "-d", str(mooncake_engine_path)], text=True
+        )
+        m = re.search(r"Shared library: \[(libmusart\.so\.\d+)\]", readelf)
+        if m:
+            verification["mooncake_engine_needed_soname"] = m.group(1)
+
+    return {
+        "environment": collect_environment(sglang_source, mooncake_source),
+        "verification": verification,
+        "benchmarks": benchmarks,
+    }
 
 
 def main():
@@ -806,6 +1032,7 @@ def main():
             "rdma-gpu",
             "nvlink",
             "sglang",
+            "assemble",
         ],
     )
     parser.add_argument("--output", type=Path, required=True)
@@ -823,7 +1050,35 @@ def main():
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--hosts", nargs=2, default=["127.0.0.1", "127.0.0.1"])
     parser.add_argument("--nics", nargs=2, default=["", ""])
+    parser.add_argument(
+        "--inputs",
+        nargs="+",
+        default=[],
+        help="For assemble: KEY=PATH pairs produced by individual sections",
+    )
+    parser.add_argument("--sglang-source", type=Path, default=Path("/sgl-workspace/sglang"))
+    parser.add_argument(
+        "--mooncake-source", type=Path, default=Path("/sgl-workspace/Mooncake")
+    )
+    parser.add_argument("--mooncake-engine", type=Path)
     args = parser.parse_args()
+
+    if args.section == "assemble":
+        pairs = []
+        for item in args.inputs:
+            if "=" not in item:
+                parser.error(f"Expected KEY=PATH for --inputs, got {item!r}")
+            k, p = item.split("=", 1)
+            pairs.append((k, Path(p)))
+        payload = assemble_results(
+            pairs,
+            sglang_source=args.sglang_source,
+            mooncake_source=args.mooncake_source,
+            mooncake_engine_path=args.mooncake_engine,
+        )
+        args.output.write_text(json.dumps(payload, indent=2) + "\n")
+        return
+
     if args.repeats <= 0:
         parser.error("--repeats must be positive")
     if args.section == "hicache":

@@ -105,6 +105,46 @@ namespace {
 
 constexpr auto kHiCacheDevice = kDLExtDev;
 
+struct MusaDeviceGuard {
+  int prev_device = -1;
+  bool switched = false;
+
+  explicit MusaDeviceGuard(int target_device) {
+    host::RuntimeDeviceCheck(::musaGetDevice(&prev_device));
+    if (prev_device != target_device) {
+      host::RuntimeDeviceCheck(::musaSetDevice(target_device));
+      switched = true;
+    }
+  }
+
+  ~MusaDeviceGuard() {
+    if (switched) {
+      (void)::musaSetDevice(prev_device);
+    }
+  }
+
+  MusaDeviceGuard(const MusaDeviceGuard&) = delete;
+  MusaDeviceGuard& operator=(const MusaDeviceGuard&) = delete;
+};
+
+inline void verify_hicache_tensor_device(
+    const tvm::ffi::TensorView& tv,
+    const DLDevice& expected_device,
+    const char* name) {
+  const auto dev = tv.device();
+  if (dev.device_type == kHiCacheDevice) {
+    host::RuntimeCheck(
+        dev.device_id == expected_device.device_id,
+        "HicacheKernel: ",
+        name,
+        " device_id (",
+        dev.device_id,
+        ") does not match indices device_id (",
+        expected_device.device_id,
+        ").");
+  }
+}
+
 #define SGL_HICACHE_KERNEL __global__ __launch_bounds__(kBlockSize, 1)
 
 struct HicacheKernelParams {
@@ -260,6 +300,12 @@ struct HiCacheKernel {
     const auto element_bytes = D.unwrap() * dtype_size;
     RuntimeCheck(kElementSize == element_bytes, "HicacheKernel: cache dimension mismatch.");
 
+    const auto device = indices_device.unwrap();
+    verify_hicache_tensor_device(k_cache_src, device, "k_cache_src");
+    verify_hicache_tensor_device(v_cache_src, device, "v_cache_src");
+    verify_hicache_tensor_device(k_cache_dst, device, "k_cache_dst");
+    verify_hicache_tensor_device(v_cache_dst, device, "v_cache_dst");
+
     const auto k_cache_dst_ptr = k_cache_dst.data_ptr();
     const auto v_cache_dst_ptr = v_cache_dst.data_ptr();
     const auto k_cache_src_ptr = k_cache_src.data_ptr();
@@ -271,7 +317,6 @@ struct HiCacheKernel {
     const auto kv_cache_src_stride = static_cast<int64_t>(N.unwrap() * dtype_size);
     const auto kv_cache_dst_stride = static_cast<int64_t>(M.unwrap() * dtype_size);
     const auto use_int32 = indices_dtype.unwrap().bits == 32;
-    const auto device = indices_device.unwrap();
 
     constexpr auto kWorkersPerBlock = kBlockSize / (device::kWarpThreads / kUnroll);
     const auto num_blocks = std::min(div_ceil(length, kWorkersPerBlock), kBlockQuota);
@@ -287,6 +332,7 @@ struct HiCacheKernel {
         .length = length,
     };
     const auto kernel = use_int32 ? kernel_one<int32_t> : kernel_one<int64_t>;
+    MusaDeviceGuard device_guard(device.device_id);
     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
   }
 
@@ -346,6 +392,7 @@ struct HiCacheKernel {
         .num_layers = static_cast<uint32_t>(N.unwrap()),
     };
     const auto kernel = use_int32 ? kernel_all<int32_t> : kernel_all<int64_t>;
+    MusaDeviceGuard device_guard(device.device_id);
     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
   }
 
@@ -384,6 +431,10 @@ struct HiCacheKernel {
     const auto element_bytes = D.unwrap() * dtype_size;
     RuntimeCheck(kElementSize == element_bytes, "HicacheKernel MLA: cache dimension mismatch.");
 
+    const auto device = indices_device.unwrap();
+    verify_hicache_tensor_device(cache_src, device, "cache_src");
+    verify_hicache_tensor_device(cache_dst, device, "cache_dst");
+
     const auto cache_dst_ptr = cache_dst.data_ptr();
     const auto cache_src_ptr = cache_src.data_ptr();
     const auto indices_dst_ptr = indices_dst.data_ptr();
@@ -393,7 +444,6 @@ struct HiCacheKernel {
     const auto cache_src_stride = static_cast<int64_t>(N.unwrap() * dtype_size);
     const auto cache_dst_stride = static_cast<int64_t>(M.unwrap() * dtype_size);
     const auto use_int32 = indices_dtype.unwrap().bits == 32;
-    const auto device = indices_device.unwrap();
 
     constexpr auto kWorkersPerBlock = kBlockSize / (device::kWarpThreads / kUnroll);
     const auto num_blocks = std::min(div_ceil(length, kWorkersPerBlock), kBlockQuota);
@@ -409,6 +459,7 @@ struct HiCacheKernel {
         .length = length,
     };
     const auto kernel = use_int32 ? kernel_one_mla<int32_t> : kernel_one_mla<int64_t>;
+    MusaDeviceGuard device_guard(device.device_id);
     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
   }
 
@@ -461,6 +512,7 @@ struct HiCacheKernel {
         .num_layers = static_cast<uint32_t>(N.unwrap()),
     };
     const auto kernel = use_int32 ? kernel_all_mla<int32_t> : kernel_all_mla<int64_t>;
+    MusaDeviceGuard device_guard(device.device_id);
     LaunchKernel(num_blocks, kBlockSize, device)(kernel, params);
   }
 };

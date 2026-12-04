@@ -3,9 +3,43 @@ from __future__ import annotations
 import functools
 import hashlib
 import os
+import tempfile
 from pathlib import Path
 
 _SOURCE = Path(__file__).resolve().parent / "csrc" / "hicache_musa.mu"
+
+
+def _resolve_build_dir(key: str) -> Path:
+    variant = Path("sglang_hicache") / key
+    root = os.environ.get("S5000_BUILD_CACHE") or os.environ.get("S5000_CACHE_DIR")
+    if root:
+        build_dir = Path(root) / variant
+        build_dir.mkdir(parents=True, exist_ok=True)
+        return build_dir
+    try:
+        build_dir = Path.home() / ".cache" / "s5000_opt" / variant
+        build_dir.mkdir(parents=True, exist_ok=True)
+        if os.access(build_dir, os.W_OK | os.X_OK):
+            return build_dir
+    except (OSError, RuntimeError):
+        pass
+    uid = os.getuid()
+    user_tmp = Path(tempfile.gettempdir()) / f"s5000_opt_cache-{uid}"
+    try:
+        user_tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
+        st = user_tmp.lstat()
+        if st.st_uid == uid:
+            if st.st_mode & 0o077:
+                os.chmod(user_tmp, 0o700)
+            build_dir = user_tmp / variant
+            build_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if os.access(build_dir, os.W_OK | os.X_OK):
+                return build_dir
+    except OSError:
+        pass
+    build_dir = Path(tempfile.mkdtemp(prefix=f"s5000_opt_cache_{uid}_")) / variant
+    build_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return build_dir
 
 
 @functools.lru_cache(maxsize=64)
@@ -41,16 +75,19 @@ def load_hicache_module(
     digest = hashlib.sha256(repr(config).encode())
     digest.update(_SOURCE.read_bytes())
     for include in DEFAULT_INCLUDE:
-        for header in sorted(Path(include).rglob("*.h*")):
-            digest.update(header.read_bytes())
+        include_path = Path(include)
+        headers = sorted(
+            {
+                *include_path.rglob("*.h*"),
+                *include_path.rglob("*.cuh"),
+            }
+        )
+        for header in headers:
+            if header.is_file():
+                digest.update(str(header.relative_to(include_path)).encode() + b"\0")
+                digest.update(header.read_bytes())
     key = digest.hexdigest()[:24]
-    root = os.environ.get("S5000_BUILD_CACHE") or os.environ.get("S5000_CACHE_DIR")
-    build_dir = (
-        (Path(root) if root else Path.home() / ".cache/s5000_opt")
-        / "sglang_hicache"
-        / key
-    )
-    build_dir.mkdir(parents=True, exist_ok=True)
+    build_dir = _resolve_build_dir(key)
     with FileLock(str(build_dir / "build.lock")):
         return load_jit(
             "s5000_hicache",
