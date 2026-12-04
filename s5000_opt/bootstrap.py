@@ -55,6 +55,9 @@ class _S5000ImportFinder(importlib.abc.MetaPathFinder):
         "vllm_musa._inductor.musa_allreduce_rms_fusion": "_on_ar_rms",
         "vllm.model_executor.layers.fused_moe.experts.triton_moe": "_on_worker_moe",
         "vllm_musa.model_executor.layers.fused_moe.fused_moe": "_on_worker_moe",
+        "vllm.device_allocator.cumem": "_on_vllm_cumem",
+        "veomni.ops.kernel_registry": "_on_veomni",
+        "veomni.models.auto": "_on_veomni",
     }
 
     def __init__(self) -> None:
@@ -101,6 +104,20 @@ class _S5000ImportFinder(importlib.abc.MetaPathFinder):
         import s5000_opt.vllm_patch as vp
         vp.install(verbose=(os.environ.get("S5000_OPT_VERBOSE") == "1"))
 
+    @staticmethod
+    def _on_vllm_cumem(_module) -> None:
+        if os.environ.get("S5000_OPT_DISABLE_VMM_SLEEP") == "1":
+            return
+        from kernels.musa_vmm.vllm_sleep_patch import install_vllm_musa_sleep_mode
+        install_vllm_musa_sleep_mode()
+
+    @staticmethod
+    def _on_veomni(_module) -> None:
+        if os.environ.get("S5000_OPT_DISABLE_VEOMNI") == "1":
+            return
+        import s5000_opt.veomni_patch as vep
+        vep.install()
+
 
 def activate() -> bool:
     global _ACTIVATED
@@ -126,6 +143,13 @@ def activate() -> bool:
 
     # Also apply immediately for any target modules already imported before activate().
     verbose = os.environ.get("S5000_OPT_VERBOSE") == "1"
+    if os.environ.get("S5000_OPT_DISABLE_SGLANG") != "1":
+        try:
+            import s5000_opt.sglang_patch as sp
+            sp.install(verbose=verbose)
+        except Exception as exc:
+            print(f"[s5000_opt] bootstrap warning on sglang_patch: {exc}", file=sys.stderr, flush=True)
+
     if "vllm_musa.platform" in sys.modules:
         import s5000_opt.vllm_patch as vp
         vp.install_early_platform_patches(verbose=verbose)
@@ -138,6 +162,18 @@ def activate() -> bool:
     ):
         import s5000_opt.vllm_patch as vp
         vp.install(verbose=verbose)
+    if (
+        "vllm.device_allocator.cumem" in sys.modules
+        and os.environ.get("S5000_OPT_DISABLE_VMM_SLEEP") != "1"
+    ):
+        from kernels.musa_vmm.vllm_sleep_patch import install_vllm_musa_sleep_mode
+        install_vllm_musa_sleep_mode()
+    if (
+        ("veomni.ops.kernel_registry" in sys.modules or "veomni.models.auto" in sys.modules)
+        and os.environ.get("S5000_OPT_DISABLE_VEOMNI") != "1"
+    ):
+        import s5000_opt.veomni_patch as vep
+        vep.install()
 
     _ACTIVATED = True
     return True

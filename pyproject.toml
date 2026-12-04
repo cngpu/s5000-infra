@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "s5000-infer-opt"
-version = "0.2.0"
-description = "Production vLLM-MUSA optimization toolkit, mp_31 MoE fusion kernels, and PCIe Gen5 KV DMA engine for Moore Threads MTT S5000"
+version = "0.3.0"
+description = "Production vLLM-MUSA & SGLang-MUSA toolkit, mp_31 MoE/HiCache/Training kernels, PCIe Gen5 KV DMA, Mooncake MUSA 5.2 IPC, and MUSA VMM sleep-mode for Moore Threads MTT S5000"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
@@ -13,6 +13,9 @@ authors = [{ name = "S5000-Infer-Opt Contributors" }]
 dependencies = [
     "numpy",
 ]
+
+[project.scripts]
+s5000-opt = "s5000_opt.cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -26,6 +29,9 @@ include = ["s5000_opt*", "kernels*"]
 [tool.setuptools.package-data]
 "kernels.moe_fusion" = ["csrc/*.h", "csrc/*.mu"]
 "kernels.musa_kvcacheio" = ["*.mu", "build.sh"]
+"kernels.sglang_hicache" = ["csrc/*.mu"]
+"kernels.musa_vmm" = ["csrc/*.mu"]
+"kernels.train_ops" = ["csrc/*.mu"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

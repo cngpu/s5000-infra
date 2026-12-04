@@ -68,6 +68,67 @@ def main() -> None:
             f"CPU_restore_TTFT={o['avg_restore_ttft_ms']:.1f}ms ({o['ttft_speedup_vs_cold']:.2f}x)"
         )
 
+    ta = res_dir / "track_a_single_gpu.json"
+    if ta.exists():
+        d = json.loads(ta.read_text())
+        opt = d["qwen3_30b_a3b_fp8_tp1"]
+        stk = d["qwen3_30b_a3b_fp8_tp1_stock"]["default_51_sizes"]
+        ctrl = d["qwen3_30b_a3b_fp8_tp1_stock"]["fixed_sizes_control"]
+        print("\n[Track A: Single-GPU TP1 Qwen3-30B-A3B-FP8 & Dense/MoE Post-Grad DeepGEMM Fusions]")
+        print(
+            f"  TP1 Init/VRAM: stock_51={stk['init_s']:.1f}s ({stk['gpu_memory_delta_bytes']/2**30:.1f} GiB) -> "
+            f"opt_decode_only={opt['init_s']:.1f}s ({opt['gpu_memory_delta_bytes']/2**30:.1f} GiB, -{(stk['gpu_memory_delta_bytes']-opt['gpu_memory_delta_bytes'])/2**30:.1f} GiB)"
+        )
+        for rc, ro in zip(ctrl["benchmarks"], opt["benchmarks"]):
+            print(
+                f"  TP1 BS={ro['batch']:3d}: ctrl={rc['output_tokens_per_s']:7.1f} | "
+                f"opt={ro['output_tokens_per_s']:7.1f} out tok/s"
+            )
+        dg = d["deepgemm_layers"]["rows"]
+        r0 = next(r for r in dg if r["h"] == 2048 and r["tokens"] == 128 and r["op"] == "add_rms_deepgemm")
+        s0 = next(r for r in dg if r["h"] == 2560 and r["tokens"] == 128 and r["op"] == "silu_deepgemm")
+        print(
+            f"  Post-Grad DeepGEMM: add_rms H=2048 T=128 {r0['unfused_gpu_us']:.1f} -> {r0['patched_gpu_us']:.1f}us ({r0['speedup_vs_unfused']:.2f}x) | "
+            f"silu H=2560 T=128 {s0['unfused_gpu_us']:.1f} -> {s0['patched_gpu_us']:.1f}us ({s0['speedup_vs_unfused']:.2f}x)"
+        )
+
+    t4 = res_dir / "track4_sglang_mooncake.json"
+    if t4.exists():
+        b = json.loads(t4.read_text())["benchmarks"]
+        sg = b["sglang"]["results"]
+        nv = b["nvlink"]["results"]
+        t32_w = next(x for x in nv["transfers"] if x["bytes"] == 33554432 and x["direction"] == "write")
+        t32_r = next(x for x in nv["transfers"] if x["bytes"] == 33554432 and x["direction"] == "read")
+        b_w = next(x for x in nv["batch_transfers"] if x["direction"] == "write")
+        b_r = next(x for x in nv["batch_transfers"] if x["direction"] == "read")
+        print("\n[Track 4: SGLang mp_31 HiCache & Mooncake MUSA 5.2 IPC]")
+        print(
+            f"  SGLang Qwen3-30B-A3B-FP8 TP1: warm_host_restore={sg['after_eviction_warm']['seconds']*1000:.1f}ms "
+            f"({sg['after_eviction_warm']['output_tokens_per_s']:.1f} tok/s, exact_match={sg['exact_greedy_output_match']}) | "
+            f"BS=4 uncached={sg['batch_4_uncached_median_output_tokens_per_s']:.1f} tok/s"
+        )
+        print(
+            f"  Mooncake MT2 IPC: 32MiB write={t32_w['GB_per_s']:.2f} GB/s, read={t32_r['GB_per_s']:.2f} GB/s | "
+            f"64x64KiB batch write={b_w['GB_per_s']:.2f} GB/s, read={b_r['GB_per_s']:.2f} GB/s"
+        )
+
+    t5 = res_dir / "track5_vmm_and_train.json"
+    if t5.exists():
+        d = json.loads(t5.read_text())
+        tp2 = d["live_vllm_tp2"]["metrics"]
+        tr = d["training"]["metrics"]
+        print("\n[Track 5: MUSA VMM Sleep-Mode (vLLM TP2) & Training Kernels]")
+        print(
+            f"  vLLM TP2 Qwen3-30B-A3B-FP8: L1 freed={tp2['level1']['freed_gib']:.2f} GiB "
+            f"(wake={tp2['level1']['wake_ms']/1000:.2f}s, recaptures={tp2['level1']['graph_recaptures']}) | "
+            f"L2 freed={tp2['level2']['freed_gib']:.2f} GiB (wake={tp2['level2']['wake_ms']:.0f}ms)"
+        )
+        sw = tr["swiglu"][0]["forward_backward"]
+        print(
+            f"  SwiGLU 4096x4096 BF16 fwd+bwd: {sw['eager']['musa_event_ms']:.3f}ms -> "
+            f"{sw['native']['musa_event_ms']:.3f}ms ({sw['eager']['musa_event_ms']/sw['native']['musa_event_ms']:.2f}x)"
+        )
+
 
 if __name__ == "__main__":
     main()

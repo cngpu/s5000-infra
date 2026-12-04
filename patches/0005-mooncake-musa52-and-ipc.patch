@@ -1075,3 +1075,19 @@ index 9d10304..843c6dd 100644
 +#endif
  }
  }  // namespace mooncake
+diff --git a/mooncake-wheel/setup.py b/mooncake-wheel/setup.py
+index 4b67956..f16ef77 100644
+--- a/mooncake-wheel/setup.py
++++ b/mooncake-wheel/setup.py
+@@ -2,7 +2,10 @@ import os
+ import sys
+ import platform
+ from setuptools import setup, Distribution
+-from wheel.bdist_wheel import bdist_wheel
++try:
++    from setuptools.command.bdist_wheel import bdist_wheel
++except ImportError:
++    from wheel.bdist_wheel import bdist_wheel
+ 
+ # ---------------------------------------------------------------------------
+ # Platform guard

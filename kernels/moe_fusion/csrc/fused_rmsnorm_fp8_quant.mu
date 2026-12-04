@@ -49,7 +49,7 @@ template <
     bool SCALE_UE8M0>
 __global__ __launch_bounds__(NUM_WARPS * 32)
 void fused_rmsnorm_fp8_g128_reg_kernel(
-    const T* __restrict__ input,
+    const T* input,
     const T* residual,
     T* residual_out,
     const T* __restrict__ weight,
@@ -179,7 +179,7 @@ template <
     bool SCALE_UE8M0>
 __global__ __launch_bounds__(256)
 void fused_rmsnorm_fp8_g128_generic_kernel(
-    const T* __restrict__ input,
+    const T* input,
     const T* residual,
     T* residual_out,
     const T* __restrict__ weight,
@@ -370,6 +370,14 @@ void fused_rmsnorm_fp8_group_quant_entry(
   if (has_residual) {
     MF_CHECK_MUSA_CONTIGUOUS(residual);
     MF_CHECK_MUSA_CONTIGUOUS(residual_out);
+    TVM_FFI_ICHECK_EQ(residual.ndim(), 2);
+    TVM_FFI_ICHECK_EQ(residual.size(0), num_tokens);
+    TVM_FFI_ICHECK_EQ(residual.size(1), hidden_size);
+    TVM_FFI_ICHECK_EQ(residual.device().device_id, input.device().device_id);
+    TVM_FFI_ICHECK_EQ(residual.dtype().code, input.dtype().code);
+    TVM_FFI_ICHECK_EQ(residual.dtype().bits, input.dtype().bits);
+    TVM_FFI_ICHECK_EQ(residual.dtype().lanes, input.dtype().lanes);
+    TVM_FFI_ICHECK_EQ(reinterpret_cast<uintptr_t>(residual.data_ptr()) % 16, 0);
     TVM_FFI_ICHECK_EQ(residual_out.ndim(), 2);
     TVM_FFI_ICHECK_EQ(residual_out.size(0), num_tokens);
     TVM_FFI_ICHECK_EQ(residual_out.size(1), hidden_size);
@@ -378,8 +386,6 @@ void fused_rmsnorm_fp8_group_quant_entry(
     TVM_FFI_ICHECK_EQ(residual_out.dtype().bits, input.dtype().bits);
     TVM_FFI_ICHECK_EQ(residual_out.dtype().lanes, input.dtype().lanes);
     TVM_FFI_ICHECK_EQ(reinterpret_cast<uintptr_t>(residual_out.data_ptr()) % 16, 0);
-    TVM_FFI_ICHECK_EQ(residual.size(0), num_tokens);
-    TVM_FFI_ICHECK_EQ(residual.size(1), hidden_size);
   }
   if (write_bf16_out) {
     MF_CHECK_MUSA_CONTIGUOUS(out_bf16);

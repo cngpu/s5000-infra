@@ -18,6 +18,8 @@ _COOKBOOK = {
     "1-GPU Dense": 'MUSA_VISIBLE_DEVICES=0 S5000_OPT_ENABLE=1 vllm serve "${DENSE_FP8_MODEL:?set DENSE_FP8_MODEL}" --tensor-parallel-size 1 --dtype bfloat16 ' + _FP8_FUSIONS,
     "1-GPU MoE": "MUSA_VISIBLE_DEVICES=0 S5000_OPT_ENABLE=1 vllm serve /workspace/models/Qwen3-30B-A3B-FP8 --tensor-parallel-size 1 " + _FP8_FUSIONS,
     "8-GPU TP8": "S5000_OPT_ENABLE=1 vllm serve /workspace/models/Qwen3-30B-A3B-FP8 --tensor-parallel-size 8 --enable-expert-parallel",
+    "vLLM Sleep Mode (RL)": "S5000_OPT_ENABLE=1 vllm serve /workspace/models/Qwen3-30B-A3B-FP8 --tensor-parallel-size 2 --enable-sleep-mode",
+    "SGLang HiCache": "MUSA_VISIBLE_DEVICES=0 S5000_OPT_ENABLE=1 python3 -m sglang.launch_server --model-path /workspace/models/Qwen3-30B-A3B-FP8 --tp 1 --enable-hierarchical-cache --hicache-io-backend kernel --hicache-mem-layout layer_first",
     "Long-context KV offload": "MUSA_VISIBLE_DEVICES=0 S5000_OPT_ENABLE=1 python microbench/09_vllm_kv_offload_e2e.py --tp 1 --tag single_gpu",
 }
 
@@ -62,6 +64,22 @@ def _deepep_status(repo_root: Path) -> dict:
     if (deepep / "deep_ep").is_dir() and any(p.is_file() for p in deepep.glob("deep_ep_cpp*.so")):
         return {"status": "ready_via_s5000_opt", "action": "Set S5000_OPT_ENABLE=1 to load the repo-local MT-DeepEP build."}
     return _abi_probe("deep_ep", "deep_ep", "patches/0003-mt-deepep-musa52-build.patch")
+
+
+def _mooncake_status(repo_root: Path) -> dict:
+    explicit = os.environ.get("S5000_MOONCAKE_PATH")
+    vendor = repo_root / "third_party" / "Mooncake"
+    candidates = [Path(explicit).expanduser()] if explicit else [vendor / "mooncake_install", vendor / "mooncake-wheel", vendor]
+    for root in candidates:
+        if root.suffix == ".whl" and root.is_file():
+            return {"status": "ready_via_s5000_opt", "action": "Set S5000_OPT_ENABLE=1 to unpack and load the MUSA 5.2 Mooncake wheel."}
+        if root.is_dir():
+            pkg = root if root.name == "mooncake" else root / "mooncake"
+            if any(p.is_file() for p in pkg.glob("engine*.so")) or any(
+                p.is_file() for d in (root / "dist", root) if d.is_dir() for p in d.glob("mooncake_transfer_engine-*.whl")
+            ):
+                return {"status": "ready_via_s5000_opt", "action": "Set S5000_OPT_ENABLE=1 to load the MUSA 5.2 Mooncake build."}
+    return _abi_probe("mooncake", "mooncake.engine", "patches/0005-mooncake-musa52-and-ipc.patch")
 
 
 def _driver_attributes(driver, bus_id: str | None) -> dict:
@@ -160,7 +178,13 @@ def _jit_cache() -> dict:
     build = os.environ.get("S5000_BUILD_CACHE")
     cache = os.environ.get("S5000_CACHE_DIR")
     result = {}
-    for name, directory in (("moe_fusion", build or cache or default), ("musa_kvcacheio", cache or build or default)):
+    for name, directory in (
+        ("moe_fusion", build or cache or default),
+        ("musa_kvcacheio", cache or build or default),
+        ("sglang_hicache", build or cache or default),
+        ("musa_vmm", build or cache or default),
+        ("train_ops", build or cache or default),
+    ):
         root = Path(directory).expanduser() / name
         parent = next((p for p in (root, *root.parents) if p.exists()), root)
         writable = parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
@@ -209,7 +233,7 @@ def run_doctor() -> dict:
         },
         "abi": {
             "deep_ep": _deepep_status(Path(__file__).resolve().parents[1]),
-            "mooncake": _abi_probe("mooncake", "mooncake.engine", "patches/0005-mooncake-musa52-and-ipc.patch"),
+            "mooncake": _mooncake_status(Path(__file__).resolve().parents[1]),
         },
         "jit_cache": _jit_cache(),
         "cookbook": dict(_COOKBOOK),

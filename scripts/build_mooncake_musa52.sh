@@ -53,10 +53,11 @@ wheel_out="$wheel_stage/out"
 mkdir -p "$wheel_out"
 "$python_bin" -m pip wheel --disable-pip-version-check --no-deps --no-build-isolation \
     --wheel-dir "$wheel_out" "$wheel_src"
-wheel=$("$python_bin" -m wheel tags --remove --platform-tag "linux_$(uname -m)" \
-    "$wheel_out"/mooncake_transfer_engine-*.whl)
+wheel_file=$(ls "$wheel_out"/mooncake_transfer_engine-*.whl)
+wheel=$(basename "$wheel_file")
 mkdir -p "$output_dir/dist"
-mv "$wheel_out/$wheel" "$output_dir/dist/$wheel"
+rm -f "$output_dir/dist"/mooncake_transfer_engine-*.whl
+mv "$wheel_file" "$output_dir/dist/$wheel"
 "$python_bin" -m pip install --disable-pip-version-check --no-index --no-deps \
     --upgrade --target "$output_dir" "$output_dir/dist/$wheel"
 PYTHONPATH="$output_dir${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" -c \

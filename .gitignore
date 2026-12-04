@@ -13,4 +13,5 @@ dist/
 .build_cache/
 *.pt.trace.json.gz
 third_party/MT-DeepEP/
+third_party/Mooncake/
 benchmarks/track3_deepep/*_results.json

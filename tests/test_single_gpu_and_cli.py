@@ -351,6 +351,32 @@ def test_doctor_reports_repo_local_deepep(tmp_path, monkeypatch):
     assert "Set S5000_OPT_ENABLE=1" in report["action"]
 
 
+def test_doctor_reports_repo_local_mooncake(tmp_path, monkeypatch):
+    mooncake = tmp_path / "third_party" / "Mooncake" / "mooncake_install" / "mooncake"
+    mooncake.mkdir(parents=True)
+    (mooncake / "engine.so").touch()
+    monkeypatch.delenv("S5000_MOONCAKE_PATH", raising=False)
+    def unexpected_probe(*args):
+        raise AssertionError("the system package should not be probed")
+    monkeypatch.setattr(doctor, "_abi_probe", unexpected_probe)
+    report = doctor._mooncake_status(tmp_path)
+    assert report["status"] == "ready_via_s5000_opt"
+    assert "Set S5000_OPT_ENABLE=1" in report["action"]
+
+
+def test_bootstrap_activates_sglang_cumem_and_veomni_targets(monkeypatch):
+    from s5000_opt import bootstrap, sglang_patch
+
+    assert "vllm.device_allocator.cumem" in bootstrap._S5000ImportFinder._TARGETS
+    assert "veomni.ops.kernel_registry" in bootstrap._S5000ImportFinder._TARGETS
+    assert "veomni.models.auto" in bootstrap._S5000ImportFinder._TARGETS
+    monkeypatch.setenv("S5000_OPT_ENABLE", "1")
+    monkeypatch.setattr(bootstrap, "_ACTIVATED", False)
+    monkeypatch.setattr(sglang_patch, "_FINDER", None)
+    assert bootstrap.activate() is True
+    assert sglang_patch._FINDER is not None
+
+
 def _musa_torch():
     torch = pytest.importorskip("torch")
     pytest.importorskip("torch_musa")
