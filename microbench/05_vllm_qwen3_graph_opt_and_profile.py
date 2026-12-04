@@ -1,17 +1,27 @@
+import argparse
 from pathlib import Path
 import os, time, json
-import torch, torch_musa
-from vllm import LLM, SamplingParams
-from vllm.config import CompilationConfig, ProfilerConfig
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tp", type=int, default=8)
+    parser.add_argument("--ep", action=argparse.BooleanOptionalAction, default=None)
+    args = parser.parse_args()
+    if args.tp < 1:
+        parser.error("--tp must be positive")
+    ep = args.ep if args.ep is not None else args.tp > 1
+
+    import torch, torch_musa
+    from vllm import LLM, SamplingParams
+    from vllm.config import CompilationConfig, ProfilerConfig
+
     model_path = os.environ.get("S5000_MODEL_PATH", "/tmp/test_qwen3_meta")
-    prof_dir = str(Path(__file__).resolve().parents[1] / "results/vllm_qwen3_tp8_mupti")
+    prof_dir = str(Path(__file__).resolve().parents[1] / f"results/vllm_qwen3_tp{args.tp}_mupti")
     os.makedirs(prof_dir, exist_ok=True)
 
     # MUSA-aware graph budget: 48 layers x 12 piecewise + 12 full = 588 << 1900 cap!
     capture_sizes = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 256, 512]
-    fuse_ar_rms = os.environ.get("S5000_FUSE_AR_RMS", "0") == "1"
+    fuse_ar_rms = args.tp > 1 and os.environ.get("S5000_FUSE_AR_RMS", "0") == "1"
     comp_cfg = CompilationConfig(
         cudagraph_capture_sizes=capture_sizes,
         pass_config={"fuse_norm_quant": True, "fuse_act_quant": True, "fuse_allreduce_rms": fuse_ar_rms},
@@ -21,13 +31,13 @@ def main():
         torch_profiler_dir=prof_dir,
     )
 
-    print(f"=== Initializing Optimized vLLM-MUSA (capture_sizes={capture_sizes}, fuse_allreduce_rms={fuse_ar_rms}) ===")
+    print(f"=== Initializing Optimized vLLM-MUSA (TP={args.tp}, EP={ep}, capture_sizes={capture_sizes}, fuse_allreduce_rms={fuse_ar_rms}) ===")
     t0 = time.perf_counter()
     llm = LLM(
         model=model_path,
         load_format="dummy",
-        tensor_parallel_size=8,
-        enable_expert_parallel=True,
+        tensor_parallel_size=args.tp,
+        enable_expert_parallel=ep,
         max_model_len=4096,
         gpu_memory_utilization=0.80,
         trust_remote_code=True,
@@ -67,7 +77,8 @@ def main():
     llm.generate(["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * 64, SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
     llm.stop_profile()
 
-    with open(str(Path(__file__).resolve().parents[1] / "results/05_vllm_qwen3_opt.json"), "w") as f:
+    suffix = "" if args.tp == 8 else f"_tp{args.tp}"
+    with open(str(Path(__file__).resolve().parents[1] / f"results/05_vllm_qwen3_opt{suffix}.json"), "w") as f:
         json.dump(results, f, indent=2)
     print("Saved optimized results & MUPTI traces!")
 

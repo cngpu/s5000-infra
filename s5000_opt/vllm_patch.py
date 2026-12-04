@@ -25,6 +25,7 @@ _PREWARMED = False
 _PLATFORM_HOOK_INSTALLED = False
 _AR_RMS_HOOK_INSTALLED = False
 _KV_HOOK_INSTALLED = False
+_DEEPGEMM_OP_HOOKS_INSTALLED = False
 _DUMMY_I64: torch.Tensor | None = None
 
 _CALL_COUNTS: dict[str, int] = {
@@ -73,6 +74,71 @@ def get_patch_stats() -> dict[str, int]:
     return dict(_CALL_COUNTS)
 
 
+def _postgrad_fusion_enabled() -> bool:
+    return (
+        os.environ.get("S5000_OPT_DISABLE_DEEPGEMM_FUSION") != "1"
+        and os.environ.get("S5000_OPT_DISABLE_POSTGRAD_FUSION") != "1"
+    )
+
+
+def _install_postgrad_fusion_patch() -> None:
+    import torch
+    from vllm_musa.compilation.passes import pass_manager as pm
+
+    manager = pm.MusaPostGradPassManager
+    orig_configure = manager.configure
+    if getattr(orig_configure, "_s5000_postgrad_patched", False):
+        return
+
+    def configure(self, config) -> None:
+        orig_configure(self, config)
+        if not (
+            _postgrad_fusion_enabled()
+            and getattr(config.model_config, "dtype", None) == torch.bfloat16
+            and pm._has_validated_musa_device_capability()
+            and pm._use_row_major_activation_scales(False)
+        ):
+            return
+        for enabled, fusion in (
+            (self.pass_config.fuse_act_quant, pm.MusaSiluDeepGemmFusionPass),
+            (self.pass_config.fuse_norm_quant, pm.MusaRMSDeepGemmFusionPass),
+        ):
+            if enabled and not any(isinstance(p, fusion) for p in self.passes):
+                with pm.set_current_vllm_config(config, check_compile=False):
+                    self.passes.append(fusion(config))
+
+    configure._s5000_postgrad_patched = True
+    manager.configure = configure
+
+
+def _hook_postgrad_pass_manager(platform) -> None:
+    from vllm import envs
+
+    original = platform.get_pass_manager_cls.__func__
+    if getattr(original, "_s5000_postgrad_manager_hooked", False):
+        return
+
+    # The outer vLLM and AOT caches can load before Inductor checks the pass UUID.
+    envs.environment_variables["S5000_OPT_POSTGRAD_CACHE_VERSION"] = (
+        lambda: "1" if _postgrad_fusion_enabled() else "off"
+    )
+    envs.environment_variables.setdefault(
+        "VLLM_MUSA_DEEPGEMM_ROW_MAJOR_ACT_SCALES",
+        lambda: os.environ.get("VLLM_MUSA_DEEPGEMM_ROW_MAJOR_ACT_SCALES", "1"),
+    )
+    @classmethod
+    def get_pass_manager_cls(cls) -> str:
+        name = original(cls)
+        if name == "vllm_musa.compilation.passes.MusaPostGradPassManager":
+            _install_deepgemm_op_hooks()
+            if _postgrad_fusion_enabled():
+                _install_postgrad_fusion_patch()
+        return name
+
+    get_pass_manager_cls.__func__._s5000_postgrad_manager_hooked = True
+    platform.get_pass_manager_cls = get_pass_manager_cls
+
+
 def install_early_platform_patches(verbose: bool = False) -> bool:
     """Install EngineCore/Worker config hooks on MUSAPlatformBase before graph capture planning."""
     global _PLATFORM_HOOK_INSTALLED
@@ -86,10 +152,6 @@ def install_early_platform_patches(verbose: bool = False) -> bool:
     _maybe_prepend_deepep_path(Path(__file__).resolve().parent.parent)
     _configure_single_node_mtshmem_defaults()
 
-    if os.environ.get("S5000_OPT_DISABLE_GRAPH_BUDGET") == "1":
-        _PLATFORM_HOOK_INSTALLED = True
-        return False
-
     try:
         import vllm_musa.platform as vmp
     except Exception as exc:
@@ -100,6 +162,12 @@ def install_early_platform_patches(verbose: bool = False) -> bool:
     if target_cls is None or getattr(target_cls, "_s5000_graph_budget_patched", False):
         _PLATFORM_HOOK_INSTALLED = True
         return True
+
+    if hasattr(target_cls, "get_pass_manager_cls"):
+        _hook_postgrad_pass_manager(target_cls)
+    if os.environ.get("S5000_OPT_DISABLE_GRAPH_BUDGET") == "1":
+        _PLATFORM_HOOK_INSTALLED = True
+        return False
 
     def _maybe_apply_graph_budget(vllm_config) -> None:
         try:
@@ -354,7 +422,7 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
             # KV cache groups never over-copy trailing padding bytes.
             if (
                 page_bytes < 16
-                or page_bytes >= 256 * 1024
+                or page_bytes > 512 * 1024
                 or (page_bytes % 16) != 0
                 or any(ref.page_size_bytes != page_bytes for ref in group_data_refs)
                 or any(t.ndim != 2 or t.shape[1] * t.element_size() != page_bytes for t in src_ts)
@@ -455,6 +523,176 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
     return True
 
 
+def _install_deepgemm_op_hooks() -> bool:
+    global _DEEPGEMM_OP_HOOKS_INSTALLED
+    if _DEEPGEMM_OP_HOOKS_INSTALLED:
+        return True
+    if (
+        os.environ.get("S5000_OPT_DISABLE_DEEPGEMM_FUSION") == "1"
+        or os.environ.get("S5000_OPT_DISABLE_MOE") == "1"
+    ):
+        return False
+
+    try:
+        import torch
+        import vllm_musa.model_executor.kernels.linear.scaled_mm.deep_gemm as vdg
+        from kernels.moe_fusion import fused_add_rmsnorm_fp8_group_quant, fused_silu_mul_fp8_block_quant
+        from vllm.platforms import current_platform
+        from vllm.utils.torch_utils import vllm_lib
+
+        # The bootstrap can run while the plugin is still importing this module.
+        if not hasattr(vdg, "_musa_fused_add_rms_deepgemm_fp8_op"):
+            return False
+
+        _orig_add_rms_dg = vdg._musa_fused_add_rms_deepgemm_fp8_op
+        _orig_silu_dg = vdg._musa_silu_deepgemm_fp8_op
+
+        def _patched_add_rms_deepgemm_fp8_op(
+            input: torch.Tensor,
+            residual: torch.Tensor,
+            norm_weight: torch.Tensor,
+            weight: torch.Tensor,
+            weight_scale: torch.Tensor,
+            group_size: int,
+            use_deep_gemm_e8m0: bool,
+            epsilon: float,
+        ) -> tuple[torch.Tensor, torch.Tensor]:
+            if (
+                input.device.type == "musa"
+                and group_size == 128
+                and input.ndim == 2
+                and input.shape[-1] % 128 == 0
+                and residual.shape == input.shape
+                and norm_weight.ndim == 1
+                and norm_weight.shape[0] == input.shape[-1]
+                and input.dtype == torch.bfloat16
+                and residual.dtype == input.dtype
+                and norm_weight.dtype == input.dtype
+                and input.is_contiguous()
+                and residual.is_contiguous()
+                and norm_weight.is_contiguous()
+                and input.data_ptr() % 16 == 0
+                and residual.data_ptr() % 16 == 0
+                and norm_weight.data_ptr() % 16 == 0
+                and _ensure_prewarmed()
+            ):
+                row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
+                _CALL_COUNTS["add_rms_deepgemm"] += 1
+                # Schema `vllm::musa_fused_add_rms_deepgemm_fp8_op` is pure-functional (no `(a!)` on residual),
+                # so clone `residual` before in-place update inside `fused_add_rmsnorm_fp8_group_quant`.
+                residual_out = residual.clone()
+                q_in, s_in, residual_out = fused_add_rmsnorm_fp8_group_quant(
+                    input,
+                    residual_out,
+                    norm_weight,
+                    eps=epsilon,
+                    quant_eps=1e-10,
+                    is_scale_transposed=not row_major_scales,
+                    scale_ue8m0=use_deep_gemm_e8m0,
+                )
+                if not row_major_scales:
+                    s_in = s_in.t()
+                output = torch.empty(
+                    (q_in.shape[0], weight.shape[0]),
+                    dtype=torch.bfloat16,
+                    device=q_in.device,
+                )
+                vdg.fp8_gemm_nt(
+                    (q_in, s_in),
+                    (weight, weight_scale),
+                    output,
+                    is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
+                )
+                return output, residual_out
+            return _orig_add_rms_dg(
+                input,
+                residual,
+                norm_weight,
+                weight,
+                weight_scale,
+                group_size,
+                use_deep_gemm_e8m0,
+                epsilon,
+            )
+
+        def _patched_silu_deepgemm_fp8_op(
+            input: torch.Tensor,
+            weight: torch.Tensor,
+            weight_scale: torch.Tensor,
+            group_size: int,
+            use_deep_gemm_e8m0: bool,
+        ) -> torch.Tensor:
+            hidden_size = input.shape[-1] // 2 if input.ndim == 2 else 0
+            if (
+                input.device.type == "musa"
+                and group_size == 128
+                and input.ndim == 2
+                and input.shape[-1] % 256 == 0
+                and hidden_size == weight.shape[-1]
+                and input.dtype == torch.bfloat16
+                and input.is_contiguous()
+                and input.data_ptr() % 16 == 0
+                and _ensure_prewarmed()
+            ):
+                row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
+                _CALL_COUNTS["silu_deepgemm"] += 1
+                q_in, s_in = fused_silu_mul_fp8_block_quant(
+                    input,
+                    group_size=128,
+                    eps=1e-10,
+                    is_scale_transposed=not row_major_scales,
+                    scale_ue8m0=use_deep_gemm_e8m0,
+                    narrow_silu_mul=not row_major_scales,
+                )
+                if not row_major_scales:
+                    s_in = s_in.t()
+                output = torch.empty(
+                    (q_in.shape[0], weight.shape[0]),
+                    dtype=torch.bfloat16,
+                    device=q_in.device,
+                )
+                vdg.fp8_gemm_nt(
+                    (q_in, s_in),
+                    (weight, weight_scale),
+                    output,
+                    is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
+                )
+                return output
+            return _orig_silu_dg(input, weight, weight_scale, group_size, use_deep_gemm_e8m0)
+
+        vdg._musa_fused_add_rms_deepgemm_fp8_op = _patched_add_rms_deepgemm_fp8_op
+        vdg._musa_silu_deepgemm_fp8_op = _patched_silu_deepgemm_fp8_op
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=".*Overriding a previously registered kernel.*",
+                    category=UserWarning,
+                )
+                vllm_lib.impl(
+                    "musa_fused_add_rms_deepgemm_fp8_op",
+                    _patched_add_rms_deepgemm_fp8_op,
+                    dispatch_key=current_platform.dispatch_key,
+                    allow_override=True,
+                )
+                vllm_lib.impl(
+                    "musa_silu_deepgemm_fp8_op",
+                    _patched_silu_deepgemm_fp8_op,
+                    dispatch_key=current_platform.dispatch_key,
+                    allow_override=True,
+                )
+        except TypeError:
+            pass
+    except Exception as exc:
+        logger.debug("s5000_opt: skipping DeepGEMM RMS/SiLU op override: %s", exc)
+        return False
+
+    _DEEPGEMM_OP_HOOKS_INSTALLED = True
+    return True
+
+
 def install(verbose: bool = False) -> bool:
     """Install Phase 1 + Track 1 (MoE/DeepGEMM Fusion) + Track 2 (musa_kvcacheio) hooks into vLLM-MUSA."""
     global _INSTALLED
@@ -462,6 +700,7 @@ def install(verbose: bool = False) -> bool:
     install_ar_rms_val_patch(verbose=verbose)
 
     if _INSTALLED:
+        _install_deepgemm_op_hooks()
         install_kv_offload_patch(verbose=verbose)
         return True
 
@@ -475,7 +714,6 @@ def install(verbose: bool = False) -> bool:
         globals()["torch"] = torch
         import kernels.moe_fusion as moe_fusion
         from kernels.moe_fusion import (
-            fused_add_rmsnorm_fp8_group_quant,
             fused_moe_weighted_sum,
             fused_silu_mul_fp8_block_quant,
             fused_topk_softmax_renorm,
@@ -671,153 +909,6 @@ def install(verbose: bool = False) -> bool:
                     vm_fmoe._silu_mul_per_token_group_fp8_quant_musa_large = _patched_silu_musa_large
             except Exception as exc:
                 logger.debug("s5000_opt: skipping _silu_mul_per_token_group_fp8_quant_musa_large patch: %s", exc)
-
-        # 4. Patch vllm_musa DeepGEMM fused Add+RMSNorm+FP8 (3.7x-3.98x faster on H=2048/7168, 1.13x on H=4096)
-        #    and dense SwiGLU+FP8+DeepGEMM op across all H % 128 == 0!
-        if os.environ.get("S5000_OPT_DISABLE_DEEPGEMM_FUSION") != "1":
-            try:
-                import vllm_musa.model_executor.kernels.linear.scaled_mm.deep_gemm as vdg
-                from vllm.platforms import current_platform
-
-                _orig_add_rms_dg = vdg._musa_fused_add_rms_deepgemm_fp8_op
-                _orig_silu_dg = vdg._musa_silu_deepgemm_fp8_op
-
-                def _patched_add_rms_deepgemm_fp8_op(
-                    input: torch.Tensor,
-                    residual: torch.Tensor,
-                    norm_weight: torch.Tensor,
-                    weight: torch.Tensor,
-                    weight_scale: torch.Tensor,
-                    group_size: int,
-                    use_deep_gemm_e8m0: bool,
-                    epsilon: float,
-                ) -> tuple[torch.Tensor, torch.Tensor]:
-                    if (
-                        input.device.type == "musa"
-                        and group_size == 128
-                        and input.ndim == 2
-                        and input.shape[-1] % 128 == 0
-                        and residual.shape == input.shape
-                        and norm_weight.ndim == 1
-                        and norm_weight.shape[0] == input.shape[-1]
-                        and input.dtype == torch.bfloat16
-                        and residual.dtype == input.dtype
-                        and norm_weight.dtype == input.dtype
-                        and input.is_contiguous()
-                        and residual.is_contiguous()
-                        and norm_weight.is_contiguous()
-                        and _ensure_prewarmed()
-                    ):
-                        row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
-                        _CALL_COUNTS["add_rms_deepgemm"] += 1
-                        # Schema `vllm::musa_fused_add_rms_deepgemm_fp8_op` is pure-functional (no `(a!)` on residual),
-                        # so clone `residual` before in-place update inside `fused_add_rmsnorm_fp8_group_quant`.
-                        residual_out = residual.clone()
-                        q_in, s_in, residual_out = fused_add_rmsnorm_fp8_group_quant(
-                            input,
-                            residual_out,
-                            norm_weight,
-                            eps=epsilon,
-                            quant_eps=1e-10,
-                            is_scale_transposed=not row_major_scales,
-                            scale_ue8m0=use_deep_gemm_e8m0,
-                        )
-                        if not row_major_scales:
-                            s_in = s_in.t()
-                        output = torch.empty(
-                            (q_in.shape[0], weight.shape[0]),
-                            dtype=torch.bfloat16,
-                            device=q_in.device,
-                        )
-                        vdg.fp8_gemm_nt(
-                            (q_in, s_in),
-                            (weight, weight_scale),
-                            output,
-                            is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
-                        )
-                        return output, residual_out
-                    return _orig_add_rms_dg(
-                        input,
-                        residual,
-                        norm_weight,
-                        weight,
-                        weight_scale,
-                        group_size,
-                        use_deep_gemm_e8m0,
-                        epsilon,
-                    )
-
-                def _patched_silu_deepgemm_fp8_op(
-                    input: torch.Tensor,
-                    weight: torch.Tensor,
-                    weight_scale: torch.Tensor,
-                    group_size: int,
-                    use_deep_gemm_e8m0: bool,
-                ) -> torch.Tensor:
-                    hidden_size = input.shape[-1] // 2 if input.ndim == 2 else 0
-                    if (
-                        input.device.type == "musa"
-                        and group_size == 128
-                        and input.ndim == 2
-                        and input.shape[-1] % 256 == 0
-                        and hidden_size == weight.shape[-1]
-                        and input.dtype == torch.bfloat16
-                        and input.is_contiguous()
-                        and _ensure_prewarmed()
-                    ):
-                        row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
-                        _CALL_COUNTS["silu_deepgemm"] += 1
-                        q_in, s_in = fused_silu_mul_fp8_block_quant(
-                            input,
-                            group_size=128,
-                            eps=1e-10,
-                            is_scale_transposed=not row_major_scales,
-                            scale_ue8m0=use_deep_gemm_e8m0,
-                            narrow_silu_mul=not row_major_scales,
-                        )
-                        if not row_major_scales:
-                            s_in = s_in.t()
-                        output = torch.empty(
-                            (q_in.shape[0], weight.shape[0]),
-                            dtype=torch.bfloat16,
-                            device=q_in.device,
-                        )
-                        vdg.fp8_gemm_nt(
-                            (q_in, s_in),
-                            (weight, weight_scale),
-                            output,
-                            is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
-                        )
-                        return output
-                    return _orig_silu_dg(input, weight, weight_scale, group_size, use_deep_gemm_e8m0)
-
-                vdg._musa_fused_add_rms_deepgemm_fp8_op = _patched_add_rms_deepgemm_fp8_op
-                vdg._musa_silu_deepgemm_fp8_op = _patched_silu_deepgemm_fp8_op
-                try:
-                    import warnings
-
-                    with warnings.catch_warnings():
-                        warnings.filterwarnings(
-                            "ignore",
-                            message=".*Overriding a previously registered kernel.*",
-                            category=UserWarning,
-                        )
-                        vllm_lib.impl(
-                            "musa_fused_add_rms_deepgemm_fp8_op",
-                            _patched_add_rms_deepgemm_fp8_op,
-                            dispatch_key=current_platform.dispatch_key,
-                            allow_override=True,
-                        )
-                        vllm_lib.impl(
-                            "musa_silu_deepgemm_fp8_op",
-                            _patched_silu_deepgemm_fp8_op,
-                            dispatch_key=current_platform.dispatch_key,
-                            allow_override=True,
-                        )
-                except TypeError:
-                    pass
-            except Exception as exc:
-                logger.debug("s5000_opt: skipping DeepGEMM RMS/SiLU op override: %s", exc)
 
         # 5. Patch vllm_musa maybe_fast_moe_sum
         try:
@@ -1061,6 +1152,8 @@ def install(verbose: bool = False) -> bool:
                 logger.debug("s5000_opt: skipping grouped_topk patch: %s", exc)
 
         _ensure_prewarmed()
+
+    _install_deepgemm_op_hooks()
 
     # 8. Patch vLLM V1 CPU<->GPU OffloadingConnector handler with Track 2 musa_kvcacheio
     install_kv_offload_patch(verbose=verbose)

@@ -1,4 +1,4 @@
-"""Live 8xS5000 vLLM-MUSA OffloadingConnector End-to-End Benchmark (Stock vs musa_kvcacheio).
+"""Live S5000 vLLM-MUSA OffloadingConnector End-to-End Benchmark (Stock vs musa_kvcacheio).
 
 Forces genuine GPU->CPU KV cache eviction and CPU->GPU KV restoration on real 32GB
 Qwen3-30B-A3B-FP8 weights (48 layers, block_size=64, 1.5 MB/block/rank, ~372 MB per 16K doc/rank)
@@ -12,13 +12,6 @@ import json
 import os
 import time
 from pathlib import Path
-
-import numpy as np
-import torch
-import torch_musa  # noqa: F401
-from vllm import LLM, SamplingParams
-from vllm.config import CompilationConfig, CUDAGraphMode, KVTransferConfig
-
 
 def make_long_doc(doc_id: int, target_repeats: int = 300) -> str:
     base = (
@@ -37,6 +30,8 @@ def main():
         default=os.environ.get("S5000_MODEL_PATH", "/workspace/models/Qwen3-30B-A3B-FP8"),
     )
     parser.add_argument("--tp", type=int, default=8)
+    parser.add_argument("--ep", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--max-num-seqs", type=int, help="Defaults to 16 for TP=1 and 128 for TP>1")
     parser.add_argument("--cpu-gb", type=int, default=32)
     parser.add_argument(
         "--num-kv-blocks",
@@ -46,9 +41,19 @@ def main():
     )
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
+    if args.tp < 1 or (args.max_num_seqs is not None and args.max_num_seqs < 1):
+        parser.error("--tp and --max-num-seqs must be positive")
+    ep = args.ep if args.ep is not None else args.tp > 1
+    max_num_seqs = args.max_num_seqs or (16 if args.tp == 1 else 128)
+
+    import numpy as np
+    import torch
+    import torch_musa  # noqa: F401
+    from vllm import LLM, SamplingParams
+    from vllm.config import CompilationConfig, CUDAGraphMode, KVTransferConfig
 
     s5000_opt_enabled = os.environ.get("S5000_OPT_ENABLE") == "1"
-    print(f"=== [{args.tag}] Live 8xS5000 vLLM OffloadingConnector E2E | S5000_OPT_ENABLE={s5000_opt_enabled} ===")
+    print(f"=== [{args.tag}] Live {args.tp}xS5000 vLLM OffloadingConnector E2E | S5000_OPT_ENABLE={s5000_opt_enabled} ===")
 
     kv_cfg = KVTransferConfig(
         kv_connector="OffloadingConnector",
@@ -60,11 +65,11 @@ def main():
     )
     comp_cfg = CompilationConfig(
         cudagraph_mode=CUDAGraphMode.FULL_DECODE_ONLY,
-        cudagraph_capture_sizes=[1, 2, 4, 8, 16],
+        cudagraph_capture_sizes=[size for size in (1, 2, 4, 8, 16) if size <= max_num_seqs],
         pass_config={
             "fuse_norm_quant": True,
             "fuse_act_quant": True,
-            "fuse_allreduce_rms": True,
+            "fuse_allreduce_rms": args.tp > 1,
         },
     )
 
@@ -72,7 +77,8 @@ def main():
     llm = LLM(
         model=args.model,
         tensor_parallel_size=args.tp,
-        enable_expert_parallel=True,
+        enable_expert_parallel=ep,
+        max_num_seqs=max_num_seqs,
         max_model_len=16384,
         num_gpu_blocks_override=args.num_kv_blocks,
         enable_prefix_caching=True,
@@ -139,6 +145,9 @@ def main():
         "init_s": round(init_s, 2),
         "num_gpu_blocks": args.num_kv_blocks,
         "cpu_gb": args.cpu_gb,
+        "tp": args.tp,
+        "ep": ep,
+        "max_num_seqs": max_num_seqs,
         "doc_token_lens": doc_lens,
         "cold_ttft_ms": cold_ttft_ms,
         "restore_ttft_ms": restore_ttft_ms,

@@ -1,10 +1,11 @@
 from pathlib import Path
 import json
-import torch, torch_musa
-import torch.distributed as dist
-from vllm_musa.distributed.device_communicators.musa_jit_custom_all_reduce import MusaJitCustomAllreduce
+import os
 
 def bench_dist(fn, warmup=10, iters=50):
+    import torch
+    import torch.distributed as dist
+
     for _ in range(warmup):
         fn()
     torch.musa.synchronize()
@@ -22,10 +23,25 @@ def bench_dist(fn, warmup=10, iters=50):
     return float(t.item())
 
 def main():
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("LOCAL_RANK", "0"))
+    if world_size < 2:
+        raise SystemExit(f"WORLD_SIZE={world_size}. Launch with torchrun --nproc-per-node=2 or more.")
+    try:
+        import torch
+        import torch_musa
+        import torch.distributed as dist
+    except ImportError as exc:
+        raise SystemExit(f"WORLD_SIZE={world_size}, but torch_musa is unavailable: {exc}") from None
+    gpu_count = torch.musa.device_count()
+    if world_size > gpu_count or not 0 <= rank < gpu_count:
+        raise SystemExit(f"WORLD_SIZE={world_size}, LOCAL_RANK={rank}, visible MUSA GPUs={gpu_count}. "
+                         "Use one process per visible GPU on this node.")
+    torch.musa.set_device(rank)
+    from vllm_musa.distributed.device_communicators.musa_jit_custom_all_reduce import MusaJitCustomAllreduce
+
     dist.init_process_group(backend="mccl")
     rank = dist.get_rank()
-    world_size = dist.get_world_size()
-    torch.musa.set_device(rank)
     cpu_group = dist.new_group(backend="gloo")
 
     # Initialize MusaJitCustomAllreduce (max_size=128MB)

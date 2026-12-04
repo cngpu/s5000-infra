@@ -1,21 +1,33 @@
+import argparse
 from pathlib import Path
 import os, time, json
-import torch, torch_musa
-from vllm import LLM, SamplingParams
 
 def main():
-    os.environ["VLLM_TORCH_PROFILER_DIR"] = str(Path(__file__).resolve().parents[1] / "results/vllm_qwen3_tp8_profile")
-    model_path = "/tmp/test_qwen3_meta"
-    print("=== Initializing vLLM-MUSA (Qwen3-30B-A3B-FP8, TP=8, load_format=dummy) ===")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tp", type=int, default=8)
+    parser.add_argument("--ep", action=argparse.BooleanOptionalAction, default=None)
+    args = parser.parse_args()
+    if args.tp < 1:
+        parser.error("--tp must be positive")
+    ep = args.ep if args.ep is not None else args.tp > 1
+
+    import torch, torch_musa
+    from vllm import LLM, SamplingParams
+    from vllm.config import ProfilerConfig
+
+    prof_dir = str(Path(__file__).resolve().parents[1] / f"results/vllm_qwen3_tp{args.tp}_profile")
+    model_path = os.environ.get("S5000_MODEL_PATH", "/tmp/test_qwen3_meta")
+    print(f"=== Initializing vLLM-MUSA (Qwen3-30B-A3B-FP8, TP={args.tp}, EP={ep}, load_format=dummy) ===")
     t0 = time.perf_counter()
     llm = LLM(
         model=model_path,
         load_format="dummy",
-        tensor_parallel_size=8,
-        enable_expert_parallel=True,
+        tensor_parallel_size=args.tp,
+        enable_expert_parallel=ep,
         max_model_len=4096,
         gpu_memory_utilization=0.80,
         trust_remote_code=True,
+        profiler_config=ProfilerConfig(profiler="torch", torch_profiler_dir=prof_dir),
     )
     print(f"Init done in {time.perf_counter()-t0:.1f}s")
 
@@ -46,7 +58,8 @@ def main():
     llm.generate(prompts, SamplingParams(temperature=0.0, max_tokens=16, ignore_eos=True))
     llm.stop_profile()
 
-    with open(str(Path(__file__).resolve().parents[1] / "results/04_vllm_qwen3_baseline.json"), "w") as f:
+    suffix = "" if args.tp == 8 else f"_tp{args.tp}"
+    with open(str(Path(__file__).resolve().parents[1] / f"results/04_vllm_qwen3_baseline{suffix}.json"), "w") as f:
         json.dump(results, f, indent=2)
     print("Saved baseline results!")
 

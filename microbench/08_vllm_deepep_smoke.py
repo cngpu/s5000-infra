@@ -1,9 +1,21 @@
 import os
 import time
-from vllm import LLM, SamplingParams
-from vllm.config import CompilationConfig, CUDAGraphMode
-
 def main():
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size != 1:
+        raise SystemExit(f"WORLD_SIZE={world_size}. Run this script directly; vLLM launches the eight TP/EP workers.")
+    try:
+        import torch
+        import torch_musa
+    except ImportError as exc:
+        raise SystemExit(f"The DeepEP smoke test requires 8 visible MUSA GPUs: {exc}") from None
+    gpu_count = torch.musa.device_count()
+    if gpu_count < 8:
+        raise SystemExit(f"The DeepEP smoke test requires 8 visible MUSA GPUs; found {gpu_count}.")
+
+    from vllm import LLM, SamplingParams
+    from vllm.config import CompilationConfig, CUDAGraphMode
+
     t0 = time.perf_counter()
     llm = LLM(
         model=os.environ.get("S5000_MODEL_PATH", "/workspace/models/Qwen3-30B-A3B-FP8"),
