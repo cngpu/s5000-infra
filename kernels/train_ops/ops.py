@@ -6,29 +6,58 @@ from torch.autograd.function import once_differentiable
 from .jit import load
 
 _DTYPES = (torch.bfloat16, torch.float16, torch.float32)
+_SWIGLU_DTYPES = {dtype: code for code, dtype in enumerate(_DTYPES)}
+_swiglu_forward = _swiglu_backward = _vision_rope = None
+_raw_stream = None
 
 
-def _stream(x):
-    return torch.musa.current_stream(x.device).musa_stream
+def _initialize():
+    global _swiglu_forward, _swiglu_backward, _vision_rope, _raw_stream
+    from torch_musa import _MUSAC
+
+    module = load()
+    _raw_stream = getattr(_MUSAC, "_musa_getCurrentRawStream", None)
+    if _raw_stream is None:
+        _raw_stream = lambda device: torch.musa.current_stream(device).musa_stream
+    _swiglu_backward = module.swiglu_backward
+    _vision_rope = module.vision_rope
+    _swiglu_forward = module.swiglu_forward
 
 
 class FusedSwiGLUFunction(torch.autograd.Function):
     @staticmethod
     def forward(ctx, gate, up):
-        gate, up = gate.contiguous(), up.contiguous()
+        if not gate.is_contiguous():
+            gate = gate.contiguous()
+        if not up.is_contiguous():
+            up = up.contiguous()
         result = torch.empty_like(gate)
         ctx.save_for_backward(gate, up)
-        if gate.numel():
-            load().swiglu_forward(gate, up, result, _stream(gate))
+        n = gate.numel()
+        if n:
+            if _swiglu_forward is None:
+                _initialize()
+            device = gate.get_device()
+            ctx.launch = n, _SWIGLU_DTYPES[gate.dtype], device
+            _swiglu_forward(gate.data_ptr(), up.data_ptr(), result.data_ptr(),
+                            *ctx.launch, _raw_stream(device))
         return result
 
     @staticmethod
     @once_differentiable
     def backward(ctx, grad):
         gate, up = ctx.saved_tensors
-        d_gate, d_up = torch.empty_like(gate), torch.empty_like(up)
-        if gate.numel():
-            load().swiglu_backward(gate, up, grad.contiguous(), d_gate, d_up, _stream(gate))
+        need_gate, need_up = ctx.needs_input_grad
+        if not (need_gate or need_up):
+            return None, None
+        d_gate = torch.empty_like(gate) if need_gate else None
+        d_up = torch.empty_like(up) if need_up else None
+        if hasattr(ctx, "launch"):
+            if not grad.is_contiguous():
+                grad = grad.contiguous()
+            _swiglu_backward(gate.data_ptr(), up.data_ptr() if need_gate else 0, grad.data_ptr(),
+                             d_gate.data_ptr() if need_gate else 0, d_up.data_ptr() if need_up else 0,
+                             *ctx.launch, _raw_stream(ctx.launch[2]))
         return d_gate, d_up
 
 
@@ -47,11 +76,50 @@ def musa_swiglu_mlp(self, x):
     return self.down_proj(fused_swiglu(self.gate_proj(x), self.up_proj(x)))
 
 
-def _rotate(x, cos, sin, backward):
-    out = torch.empty_like(x, memory_format=torch.contiguous_format)
-    if x.numel():
-        load().vision_rope(x, cos, sin, out, backward, _stream(x))
-    return out
+def _launch_rope(q, y, k, z, cos, sin, backward, device, stream):
+    ref = q if q is not None else k
+    batches, seq, _, dim = ref.shape
+    c_strides = cos.stride()
+    s_strides = sin.stride()
+    cb = 0 if cos.shape[0] == 1 else c_strides[0]
+    sb = 0 if sin.shape[0] == 1 else s_strides[0]
+    if q is not None:
+        qs = q.stride()
+        q_args = (q.data_ptr(), y.data_ptr(), qs[0], qs[1], qs[2], qs[3], q.shape[2])
+    else:
+        q_args = (0, 0, 0, 0, 0, 0, 0)
+    if k is not None:
+        ks = k.stride()
+        k_args = (k.data_ptr(), z.data_ptr(), ks[0], ks[1], ks[2], ks[3], k.shape[2])
+    else:
+        k_args = (0, 0, 0, 0, 0, 0, 0)
+    _vision_rope(
+        *q_args, *k_args,
+        cos.data_ptr(), cb, c_strides[1], c_strides[2],
+        sin.data_ptr(), sb, s_strides[1], s_strides[2],
+        batches, seq, dim // 2,
+        _SWIGLU_DTYPES[ref.dtype], _SWIGLU_DTYPES[cos.dtype], _SWIGLU_DTYPES[sin.dtype],
+        backward, device, stream,
+    )
+
+
+def _rotate_pair(q, k, cos, sin, backward):
+    y = torch.empty_like(q, memory_format=torch.contiguous_format) if q is not None else None
+    z = torch.empty_like(k, memory_format=torch.contiguous_format) if k is not None else None
+    has_q, has_k = q is not None and q.numel() != 0, k is not None and k.numel() != 0
+    if has_q or has_k:
+        if _vision_rope is None:
+            _initialize()
+        device = (q if has_q else k).get_device()
+        stream = _raw_stream(device)
+        if has_q and has_k and q.dtype == k.dtype:
+            _launch_rope(q, y, k, z, cos, sin, backward, device, stream)
+        else:
+            if has_q:
+                _launch_rope(q, y, None, None, cos, sin, backward, device, stream)
+            if has_k:
+                _launch_rope(None, None, k, z, cos, sin, backward, device, stream)
+    return y, z
 
 
 class _VisionRoPE(torch.autograd.Function):
@@ -59,14 +127,13 @@ class _VisionRoPE(torch.autograd.Function):
     def forward(ctx, q, k, cos, sin):
         ctx.save_for_backward(cos, sin)
         ctx.set_materialize_grads(False)
-        return _rotate(q, cos, sin, False), _rotate(k, cos, sin, False)
+        return _rotate_pair(q, k, cos, sin, False)
 
     @staticmethod
     @once_differentiable
     def backward(ctx, grad_q, grad_k):
         cos, sin = ctx.saved_tensors
-        d_q = _rotate(grad_q, cos, sin, True) if grad_q is not None else None
-        d_k = _rotate(grad_k, cos, sin, True) if grad_k is not None else None
+        d_q, d_k = _rotate_pair(grad_q, grad_k, cos, sin, True)
         return d_q, d_k, None, None
 
 

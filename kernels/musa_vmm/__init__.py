@@ -1,6 +1,8 @@
 """MUSA virtual memory regions and a PyTorch allocator with sleep support."""
 
-from contextlib import contextmanager
+import gc
+import sys
+from contextlib import contextmanager, suppress
 from itertools import count
 from operator import index as integer_index
 from threading import RLock
@@ -36,6 +38,22 @@ def _enqueue(region, host, to_device):
     return stream
 
 
+def _enqueue_zero(region):
+    import torch
+
+    stream = torch.musa.current_stream(region.device)
+    load().zero_async(*region.key, stream.musa_stream)
+    return stream
+
+
+def _empty_host_cache():
+    from torch_musa import _MUSAC
+
+    empty = getattr(_MUSAC, "_host_emptyCache", None)
+    if empty is not None:
+        empty()
+
+
 class MusaVMMRegion:
     """Own a raw MUSA address. Keep GPU users idle during sleep, wake, and close."""
 
@@ -46,9 +64,9 @@ class MusaVMMRegion:
         size = integer_index(size)
         if size <= 0:
             raise ValueError("MUSA VMM region size must be positive")
+        self._region = self._backup = None
         with torch.musa.device(device):
             self._region = _Region(*load().reserve(size, torch.musa.current_device()))
-        self._backup = None
 
     def data_ptr(self):
         return self._require_open().address
@@ -74,27 +92,47 @@ class MusaVMMRegion:
         import torch
 
         region = self._require_open()
+        if not offload and self._backup is not None:
+            self._backup = None
+            _empty_host_cache()
         if region.mapped:
             torch.musa.synchronize(region.device)
-            self._backup = self.copy_to_host() if offload else None
+            if offload and self._backup is None:
+                self._backup = self.copy_to_host()
             load().python_unmap_and_release(*region.key)
             self._region = region._replace(mapped=False)
 
     def wake_up(self):
         region = self._require_open()
-        load().python_create_and_map(*region.key)
+        remapped = False
+        if not region.mapped:
+            load().python_create_and_map(*region.key)
+            self._region = region = region._replace(mapped=True)
+            remapped = True
         if self._backup is not None:
             _enqueue(region, self._backup, True).synchronize()
             self._backup = None
-        self._region = region._replace(mapped=True)
+            _empty_host_cache()
+        elif remapped:
+            # MUSA muMemCreate can return dirty recycled pages; zero discarded regions.
+            _enqueue_zero(region).synchronize()
 
     def close(self):
         if self._region is not None:
             import torch
 
-            torch.musa.synchronize(self._region.device)
+            if self._region.mapped:
+                torch.musa.synchronize(self._region.device)
             load().destroy(*self._region.key)
+            had_backup = self._backup is not None
             self._region = self._backup = None
+            if had_backup:
+                _empty_host_cache()
+
+    def __del__(self):
+        if getattr(self, "_region", None) is not None and sys is not None and not sys.is_finalizing():
+            with suppress(Exception):
+                self.close()
 
     def __enter__(self):
         return self
@@ -139,8 +177,10 @@ class CuMemAllocator:
         with torch.musa.device(device):
             index = torch.musa.current_device()
             with self._lock:
-                if any(not region.mapped or region.key in self._backups
-                       for _, region in self._regions()):
+                if not self._active_contexts and self._backups:
+                    self._release_idle_pools()
+                regions = self._prune_backups()
+                if any(not region.mapped or region.key in self._backups for _, region in regions):
                     raise RuntimeError("Wake all MUSA VMM pools before allocating")
                 if (index, tag) not in self._pools:
                     self._pools[index, tag] = (
@@ -165,6 +205,21 @@ class CuMemAllocator:
             for allocation in load().snapshot(pool_id):
                 yield tag, _Region(*allocation)
 
+    def _prune_backups(self):
+        regions = list(self._regions())
+        stale = self._backups.keys() - {region.key for _, region in regions}
+        for key in stale:
+            del self._backups[key]
+        if stale:
+            _empty_host_cache()
+        return regions
+
+    def _release_idle_pools(self):
+        # The caching allocator can retain empty segments as long as a MemPool is held.
+        for key in tuple(self._pools):
+            if all(segment["active_size"] == 0 for segment in self._pools[key][1].snapshot()):
+                del self._pools[key]
+
     def get_current_usage(self):
         with self._lock:
             return sum(region.size for _, region in self._regions())
@@ -183,40 +238,59 @@ class CuMemAllocator:
             offload_tags = (offload_tags,)
         with self._lock:
             self._require_idle()
-            pending = [(tag, region) for tag, region in self._regions() if region.mapped]
-            for device in {region.device for _, region in pending}:
-                torch.musa.synchronize(device)
-            for tag, region in pending:
-                if tag in offload_tags and region.key not in self._backups:
-                    host = _host_buffer(region.size, region.device)
-                    _enqueue(region, host, False).synchronize()
-                    self._backups[region.key] = host
-                load().python_unmap_and_release(*region.key)
-                if tag not in offload_tags:
-                    self._backups.pop(region.key, None)
+            gc.collect()
+            torch.musa.empty_cache()
+            self._release_idle_pools()
+            regions = self._prune_backups()
+            if any(region.mapped for _, region in regions):
+                load().synchronize_active_devices()
+            try:
+                for tag, region in regions:
+                    if tag not in offload_tags:
+                        self._backups.pop(region.key, None)
+                    if not region.mapped:
+                        continue
+                    if tag in offload_tags and region.key not in self._backups:
+                        self._backups[region.key] = _host_buffer(region.size, region.device)
+                        try:
+                            _enqueue(region, self._backups[region.key], False).synchronize()
+                        except BaseException:
+                            del self._backups[region.key]
+                            raise
+                    load().python_unmap_and_release(*region.key)
+            finally:
+                gc.collect()
+                torch.musa.empty_cache()
+                _empty_host_cache()
 
     def wake_up(self, tags=None):
         if isinstance(tags, str):
             tags = (tags,)
         with self._lock:
             self._require_idle()
-            regions = list(self._regions())
-            live = {region.key for _, region in regions}
-            for key in self._backups.keys() - live:
-                del self._backups[key]
+            self._release_idle_pools()
+            regions = self._prune_backups()
             streams = {}
             restored = []
             try:
                 for tag, region in regions:
                     if tags is not None and tag not in tags:
                         continue
+                    remapped = False
                     if not region.mapped:
                         load().python_create_and_map(*region.key)
+                        remapped = True
                     if region.key in self._backups:
                         streams[region.device] = _enqueue(region, self._backups[region.key], True)
                         restored.append(region.key)
+                    elif remapped:
+                        # MUSA muMemCreate can return dirty recycled pages; zero discarded regions
+                        # (e.g. KV cache) so attention/graph replay never observes residual garbage.
+                        streams[region.device] = _enqueue_zero(region)
             finally:
                 for stream in streams.values():
                     stream.synchronize()
             for key in restored:
                 del self._backups[key]
+            if restored:
+                _empty_host_cache()

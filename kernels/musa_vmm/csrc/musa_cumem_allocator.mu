@@ -77,6 +77,11 @@ struct Region {
         return prop;
     }
 
+    bool supports(MUdevice_attribute attribute) const {
+        int value = 0;
+        return muDeviceGetAttribute(&value, attribute, device) == MUSA_SUCCESS && value == 1;
+    }
+
     void release(MUdeviceptr ptr) {
         if (mapped) {
             check(muMemUnmap(ptr, aligned), "muMemUnmap");
@@ -88,22 +93,53 @@ struct Region {
         }
     }
 
+    void release_noexcept(MUdeviceptr ptr) noexcept {
+        if (mapped && muMemUnmap(ptr, aligned) == MUSA_SUCCESS) mapped = false;
+        if (!mapped && created && muMemRelease(allocation) == MUSA_SUCCESS) created = false;
+    }
+
+    MUmemAllocationProp create_properties() const {
+        auto prop = properties();
+        if (supports(MU_DEVICE_ATTRIBUTE_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR_SUPPORTED)) {
+            prop.requestedHandleTypes = MU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR;
+        }
+        if (supports(MU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_MUSA_VMM_SUPPORTED)) {
+            prop.allocFlags.gpuDirectRDMACapable = 1;
+        }
+        return prop;
+    }
+
     void map(MUdeviceptr ptr) {
         if (mapped) return;
         if (!created) {
-            auto prop = properties();
-            check(muMemCreate(&allocation, aligned, &prop, 0), "muMemCreate");
+            auto prop = create_properties();
+            MUresult result = muMemCreate(&allocation, aligned, &prop, 0);
+            if ((prop.requestedHandleTypes || prop.allocFlags.gpuDirectRDMACapable) &&
+                (result == MUSA_ERROR_NOT_PERMITTED || result == MUSA_ERROR_NOT_SUPPORTED ||
+                 result == MUSA_ERROR_INVALID_VALUE)) {
+                prop = properties();
+                result = muMemCreate(&allocation, aligned, &prop, 0);
+            }
+            check(result, "muMemCreate");
             created = true;
         }
         try {
             check(muMemMap(ptr, aligned, 0, allocation, 0), "muMemMap");
             mapped = true;
-            MUmemAccessDesc access{};
-            access.location = properties().location;
-            access.flags = MU_MEM_ACCESS_FLAGS_PROT_READWRITE;
-            check(muMemSetAccess(ptr, aligned, &access, 1), "muMemSetAccess");
+            int devices;
+            runtime_check(musaGetDeviceCount(&devices), "musaGetDeviceCount");
+            std::vector<MUmemAccessDesc> access{
+                {{MU_MEM_LOCATION_TYPE_DEVICE, device}, MU_MEM_ACCESS_FLAGS_PROT_READWRITE}
+            };
+            for (int peer = 0; peer < devices; ++peer) {
+                int capable = 0;
+                if (peer != device && musaDeviceCanAccessPeer(&capable, peer, device) == musaSuccess && capable) {
+                    access.push_back({{MU_MEM_LOCATION_TYPE_DEVICE, peer}, MU_MEM_ACCESS_FLAGS_PROT_READWRITE});
+                }
+            }
+            check(muMemSetAccess(ptr, aligned, access.data(), access.size()), "muMemSetAccess");
         } catch (...) {
-            release(ptr);
+            release_noexcept(ptr);
             throw;
         }
     }
@@ -119,9 +155,13 @@ MUdeviceptr allocate(size_t size, int device, unsigned long long pool) {
     DeviceContext guard(device);
     size_t granularity;
     Region region{device, size, 0, pool, 0};
-    auto prop = region.properties();
-    check(muMemGetAllocationGranularity(&granularity, &prop, MU_MEM_ALLOC_GRANULARITY_MINIMUM),
-          "muMemGetAllocationGranularity");
+    auto prop = region.create_properties();
+    MUresult gran_result = muMemGetAllocationGranularity(&granularity, &prop, MU_MEM_ALLOC_GRANULARITY_MINIMUM);
+    if (gran_result != MUSA_SUCCESS) {
+        prop = region.properties();
+        check(muMemGetAllocationGranularity(&granularity, &prop, MU_MEM_ALLOC_GRANULARITY_MINIMUM),
+              "muMemGetAllocationGranularity");
+    }
     if (size > std::numeric_limits<size_t>::max() - granularity) throw std::bad_alloc();
     region.aligned = (size + granularity - 1) / granularity * granularity;
     MUdeviceptr ptr;
@@ -132,8 +172,8 @@ MUdeviceptr allocate(size_t size, int device, unsigned long long pool) {
         region.generation = next_generation++;
         regions.emplace(ptr, region);
     } catch (...) {
-        region.release(ptr);
-        muMemAddressFree(ptr, region.aligned);
+        region.release_noexcept(ptr);
+        if (!region.mapped && !region.created) muMemAddressFree(ptr, region.aligned);
         throw;
     }
     return ptr;
@@ -259,6 +299,35 @@ PyObject* copy_async(PyObject*, PyObject* args) {
     Py_RETURN_NONE;
 }
 
+PyObject* zero_async(PyObject*, PyObject* args) {
+    unsigned long long address, generation, stream;
+    if (!PyArg_ParseTuple(args, "KKK", &address, &generation, &stream)) {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    Region& region = lookup(address, generation);
+    if (!region.mapped) throw std::runtime_error("MUSA VMM region is asleep");
+    DeviceContext guard(region.device);
+    runtime_check(musaMemsetAsync(reinterpret_cast<void*>(address), 0, region.size,
+                                  reinterpret_cast<musaStream_t>(stream)),
+                  "musaMemsetAsync");
+    Py_RETURN_NONE;
+}
+
+PyObject* synchronize_active_devices(PyObject*, PyObject*) {
+    int devices = 0;
+    runtime_check(musaGetDeviceCount(&devices), "musaGetDeviceCount");
+    for (int dev = 0; dev < devices; ++dev) {
+        unsigned int flags = 0;
+        int active = 0;
+        if (muDevicePrimaryCtxGetState(dev, &flags, &active) == MUSA_SUCCESS && active) {
+            DeviceContext guard(dev);
+            runtime_check(musaDeviceSynchronize(), "musaDeviceSynchronize");
+        }
+    }
+    Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
     {"init_module", translate<init_module>, METH_VARARGS, nullptr},
     {"snapshot", translate<snapshot>, METH_O, nullptr},
@@ -267,6 +336,8 @@ PyMethodDef methods[] = {
     {"python_unmap_and_release", translate<update<Action::Unmap>>, METH_VARARGS, nullptr},
     {"destroy", translate<update<Action::Destroy>>, METH_VARARGS, nullptr},
     {"copy_async", translate<copy_async>, METH_VARARGS, nullptr},
+    {"zero_async", translate<zero_async>, METH_VARARGS, nullptr},
+    {"synchronize_active_devices", translate<synchronize_active_devices>, METH_NOARGS, nullptr},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -284,13 +355,17 @@ extern "C" void* my_malloc(size_t size, int device, musaStream_t) {
     }
 }
 
-extern "C" void my_free(void* address, size_t, int device, musaStream_t stream) {
+extern "C" void my_free(void* address, size_t, int device, musaStream_t) {
     if (!address) return;
     try {
         DeviceContext guard(device);
         const auto ptr = reinterpret_cast<MUdeviceptr>(address);
-        // The caching allocator handles use on other streams before invoking free.
-        runtime_check(musaStreamSynchronize(stream), "musaStreamSynchronize");
+        bool mapped;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            mapped = lookup(ptr, 0).mapped;
+        }
+        if (mapped) runtime_check(musaDeviceSynchronize(), "musaDeviceSynchronize");
         std::lock_guard<std::mutex> lock(mutex);
         destroy(ptr, lookup(ptr, 0));
     } catch (const std::exception& error) {

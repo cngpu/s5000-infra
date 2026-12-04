@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import statistics
+import sys
 import time
 from pathlib import Path
 
@@ -12,43 +13,68 @@ import torch
 import torch_musa  # noqa: F401
 
 
-def _time(fn, iterations, warmup=3):
+class TrackCWorkerMetrics:
+    def track_c_graph_captures(self):
+        from vllm.compilation.counter import compilation_counter
+
+        return compilation_counter.num_cudagraph_captured
+
+    def track_c_pinned_bytes(self):
+        return torch.musa.host_memory_stats()["allocated_bytes.current"]
+
+
+def _time(fn, iterations, warmup=10):
     for _ in range(warmup):
         fn()
     torch.musa.synchronize()
-    samples = []
+    wall, gpu = [], []
     for _ in range(3):
+        begin = torch.musa.Event(enable_timing=True)
+        end = torch.musa.Event(enable_timing=True)
         start = time.perf_counter()
+        begin.record()
         for _ in range(iterations):
             fn()
-        torch.musa.synchronize()
-        samples.append((time.perf_counter() - start) * 1000 / iterations)
-    return statistics.median(samples)
+        end.record()
+        end.synchronize()
+        wall.append((time.perf_counter() - start) * 1000 / iterations)
+        gpu.append(begin.elapsed_time(end) / iterations)
+    return {"wall_ms": statistics.median(wall), "musa_event_ms": statistics.median(gpu)}
 
 
-def _compare(eager, native, inputs, iterations):
-    outputs = eager(*inputs)
-    if isinstance(outputs, torch.Tensor):
-        outputs = (outputs,)
-    dy = tuple(torch.randn_like(y) for y in outputs)
+def _compare(operations, inputs, iterations):
+    def as_tuple(value):
+        return (value,) if isinstance(value, torch.Tensor) else value
+
+    eager = operations["eager"]
+    dy = tuple(torch.randn_like(y) for y in as_tuple(eager(*inputs)))
 
     def step(fn):
-        values = fn(*inputs)
-        if isinstance(values, torch.Tensor):
-            values = (values,)
+        values = as_tuple(fn(*inputs))
         return *values, *torch.autograd.grad(values, inputs, dy)
 
-    ref, got = step(eager), step(native)
-    errors = [(a.float() - b.float()).abs().max().item() for a, b in zip(ref, got)]
-    timings = {name: _time(lambda: step(op), iterations)
-               for name, op in (("eager", eager), ("native", native))}
-    return {
-        "eager_ms": timings["eager"],
-        "native_ms": timings["native"],
-        "speedup": timings["eager"] / timings["native"],
-        "max_abs_vs_eager_outputs_then_gradients": errors,
-        "bitwise_equal_to_eager": all(torch.equal(a, b) for a, b in zip(ref, got)),
-    }
+    ref = step(eager)
+    timings = {}
+    for name, op in operations.items():
+        try:
+            got = step(op)
+            timings[name] = {
+                **_time(lambda: step(op), iterations),
+                "max_abs_vs_eager_outputs_then_gradients": [
+                    (a.float() - b.float()).abs().max().item() for a, b in zip(ref, got)
+                ],
+                "bitwise_equal_to_eager": all(torch.equal(a, b) for a, b in zip(ref, got)),
+            }
+        except (RuntimeError, NotImplementedError) as exc:
+            if name in ("eager", "native"):
+                raise
+            timings[name] = {"error": str(exc)}
+            if name == "veomni_mudnn":
+                try:
+                    timings[name]["forward_only"] = _time(lambda: op(*inputs), iterations)
+                except (RuntimeError, NotImplementedError) as forward_exc:
+                    timings[name]["forward_error"] = str(forward_exc)
+    return timings
 
 
 def _grouped_candidates(x, w, counts, iterations):
@@ -56,6 +82,12 @@ def _grouped_candidates(x, w, counts, iterations):
     offsets = lengths.cumsum(0, dtype=torch.int32)
     dy = torch.randn(x.shape[0], w.shape[1], device=x.device, dtype=x.dtype)
     x_parts, dy_parts = x.split(counts), dy.split(counts)
+    x64, w64, dy64 = [t.detach().cpu().double() for t in (x, w, dy)]
+    reference = {
+        "fwd": torch.cat([t @ wi.T for t, wi in zip(x64.split(counts), w64)]),
+        "dgrad": torch.cat([g @ wi for g, wi in zip(dy64.split(counts), w64)]),
+        "wgrad": torch.stack([g.T @ t for g, t in zip(dy64.split(counts), x64.split(counts))]),
+    }
     serial = {
         "fwd": lambda: torch.cat([t @ wi.T for t, wi in zip(x_parts, w)]),
         "dgrad": lambda: torch.cat([g @ wi for g, wi in zip(dy_parts, w)]),
@@ -88,19 +120,13 @@ def _grouped_candidates(x, w, counts, iterations):
         for candidate, operations in candidates.items():
             results[candidate] = {}
             for name, op in operations.items():
-                ref = serial[name]()
-                try:
-                    out = op()
-                    elapsed = _time(op, iterations)
-                except (RuntimeError, ValueError) as exc:
-                    if candidate != "mate_mubin":
-                        raise
-                    results[candidate][name] = {"error": str(exc)}
-                    continue
+                ref, out = serial[name](), op()
+                error = (out.cpu().double() - reference[name]).abs()
                 results[candidate][name] = {
-                    "ms": elapsed,
-                    "bitwise_equal": torch.equal(ref, out),
-                    "max_abs": (ref.float() - out.float()).abs().max().item(),
+                    **_time(op, iterations),
+                    "bitwise_equal_to_per_expert": torch.equal(ref, out),
+                    "max_abs_vs_fp64": error.max().item(),
+                    "mean_abs_vs_fp64": error.mean().item(),
                 }
     return results
 
@@ -109,25 +135,39 @@ def train(device, iterations):
     from kernels.train_ops import fused_swiglu, fused_vision_rope_3d, musa_group_gemm
     from kernels.train_ops.ops import _eager_rope
 
+    try:
+        from veomni.ops.kernels.rotary.musa import apply_rotary_pos_emb_vision_musa
+    except ModuleNotFoundError:
+        apply_rotary_pos_emb_vision_musa = None
+
     def rand(shape, dtype, grad=True):
         return torch.randn(shape, device=device, dtype=dtype, requires_grad=grad)
 
     def silu_mul(g, u):
         return torch.nn.functional.silu(g) * u
 
+    def compiled(fn):
+        return torch.compile(fn, fullgraph=True, dynamic=False)
+
     rows = {"swiglu": [], "vision_rope": [], "grouped_gemm": []}
+    shapes = ((4096, 4096), (1025, 1537))
     for dtype in (torch.bfloat16, torch.float16, torch.float32):
-        for shape in ((4096, 4096), (1025, 1537)):
+        for shape in shapes:
             inputs = rand(shape, dtype), rand(shape, dtype)
+            print("SwiGLU", dtype, shape, flush=True)
             rows["swiglu"].append({
                 "dtype": str(dtype), "shape": shape,
-                **_compare(silu_mul, fused_swiglu, inputs, iterations),
+                "forward_backward": _compare({
+                    "eager": silu_mul, "native": fused_swiglu, "torch_compile": compiled(silu_mul),
+                }, inputs, iterations),
             })
 
         for shape in ((4096, 16, 128), (2, 1025, 12, 64)):
             q = rand(shape, dtype)
             k = rand((*shape[:-2], shape[-2] // 2, shape[-1]), dtype)
             phase = rand((shape[-3], shape[-1]), torch.float32, False)
+            # HF phases duplicate both halves.
+            phase = torch.cat((phase[..., :shape[-1] // 2],) * 2, dim=-1)
             cos, sin = phase.cos(), phase.sin()
 
             def eager_rope(a, b):
@@ -136,29 +176,63 @@ def train(device, iterations):
             def native_rope(a, b):
                 return fused_vision_rope_3d(a, b, cos, sin)
 
+            operations = {"eager": eager_rope, "native": native_rope, "torch_compile": compiled(eager_rope)}
+            if apply_rotary_pos_emb_vision_musa is not None:
+                batch = shape[0] if len(shape) == 4 else 1
+                cos_flat, sin_flat = cos.repeat(batch, 1), sin.repeat(batch, 1)
+
+                def mudnn(a, b):
+                    p, r = apply_rotary_pos_emb_vision_musa(
+                        a.flatten(0, -3), b.flatten(0, -3), cos_flat, sin_flat
+                    )
+                    return p.reshape_as(a), r.reshape_as(b)
+
+                operations["veomni_mudnn"] = mudnn
+            print("Vision RoPE", dtype, shape, flush=True)
             rows["vision_rope"].append({
                 "dtype": str(dtype), "q_shape": shape, "k_shape": tuple(k.shape),
-                **_compare(eager_rope, native_rope, (q, k), iterations),
+                "forward_backward": _compare(operations, (q, k), iterations),
             })
 
+    # Real Qwen3-VL / Qwen3.5-VL non-contiguous qkv.permute(1, 0, 2, 3).unbind(0) layout.
+    qkv_nc = rand((4096, 3, 16, 128), torch.bfloat16)
+    q_nc, k_nc, _ = qkv_nc.permute(1, 0, 2, 3).unbind(0)
+    ph_nc = rand((4096, 64), torch.float32, False)
+    ph_nc = torch.cat((ph_nc, ph_nc), dim=-1)
+    cos_nc, sin_nc = ph_nc.cos(), ph_nc.sin()
+    nc_ops = {
+        "eager": lambda a, b: (_eager_rope(a, cos_nc, sin_nc), _eager_rope(b, cos_nc, sin_nc)),
+        "native": lambda a, b: fused_vision_rope_3d(a, b, cos_nc, sin_nc),
+    }
+    if apply_rotary_pos_emb_vision_musa is not None:
+        nc_ops["veomni_mudnn"] = lambda a, b: apply_rotary_pos_emb_vision_musa(a, b, cos_nc, sin_nc)
+    print("Vision RoPE non-contiguous qkv.unbind bf16 (4096, 16, 128)", flush=True)
+    rows["vision_rope"].append({
+        "dtype": str(torch.bfloat16), "layout": "noncontiguous_qkv_unbind",
+        "q_shape": tuple(q_nc.shape), "k_shape": tuple(k_nc.shape),
+        "forward_backward": _compare(nc_ops, (q_nc, k_nc), iterations),
+    })
+
     counts = (253, 127, 0, 300, 279, 100, 142, 821)
+    device_counts = torch.tensor(counts, device=device, dtype=torch.int32)
     dtype = torch.bfloat16
     for k, n in ((1024, 768), (2048, 1536)):
+        print("Grouped GEMM", dtype, k, n, flush=True)
         x, w = rand((sum(counts), k), dtype), rand((len(counts), n, k), dtype)
 
         def serial(a, b):
             return torch.cat([t @ wi.T for t, wi in zip(a.split(counts), b)])
 
         def grouped(a, b):
-            return musa_group_gemm(a, b, counts)
+            return musa_group_gemm(a, b, device_counts)
 
         rows["grouped_gemm"].append({
             "dtype": str(dtype), "input_shape": tuple(x.shape), "weight_shape": tuple(w.shape),
-            "expert_counts": counts,
-            **_compare(serial, grouped, (x, w), iterations),
+            "expert_counts": counts, "expert_counts_on_device": True,
+            "forward_backward": _compare({"eager": serial, "native": grouped}, (x, w), iterations),
             "primitives": _grouped_candidates(x, w, counts, iterations),
         })
-    return rows
+    return {"warmup_iterations": 10, "iterations_per_round": iterations, "rounds": 3, **rows}
 
 
 def _elapsed(fn):
@@ -169,16 +243,22 @@ def _elapsed(fn):
     return (time.perf_counter() - start) * 1000
 
 
-def _vmm_cycle(sleep, wake):
-    before = torch.musa.mem_get_info()[0]
+def _vmm_cycle(sleep, wake, devices=None):
+    def free():
+        return [torch.musa.mem_get_info(device)[0] for device in devices]
+
+    devices = devices or [torch.musa.current_device()]
+    before = free()
     sleep_ms = _elapsed(sleep)
-    sleeping = torch.musa.mem_get_info()[0]
+    sleeping = free()
     wake_ms = _elapsed(wake)
-    awake = torch.musa.mem_get_info()[0]
-    assert sleeping > before
+    awake = free()
+    freed = [(after - prior) / 2**30 for prior, after in zip(before, sleeping)]
+    assert all(size > 0 for size in freed)
     return {
-        "sleep_ms": sleep_ms, "wake_ms": wake_ms, "freed_gib": (sleeping - before) / 2**30,
-        "free_gib_before_sleep": before / 2**30, "free_gib_after_wake": awake / 2**30,
+        "sleep_ms": sleep_ms, "wake_ms": wake_ms, "freed_gib": sum(freed),
+        "freed_gib_per_device": freed,
+        "free_gib_before_sleep": sum(before) / 2**30, "free_gib_after_wake": sum(awake) / 2**30,
     }
 
 
@@ -221,17 +301,28 @@ def vmm(device, mib):
     }
 
 
-def live(model, level2):
-    os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+def live(model, level2, tp, disable_custom_all_reduce):
+    os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = str(int(tp > 1))
+    if tp > 1:
+        os.environ["VLLM_WORKER_MULTIPROC_METHOD"] = "spawn"
     from kernels.musa_vmm.vllm_sleep_patch import install_vllm_musa_sleep_mode
     from vllm import LLM, SamplingParams
-    from vllm.compilation.counter import compilation_counter
 
     assert install_vllm_musa_sleep_mode()
+    benchmark_dir = str(Path(__file__).resolve().parent)
+    if benchmark_dir not in sys.path:
+        sys.path.insert(0, benchmark_dir)
+    existing_pp = os.environ.get("PYTHONPATH", "")
+    if benchmark_dir not in existing_pp.split(os.pathsep):
+        os.environ["PYTHONPATH"] = (
+            f"{benchmark_dir}{os.pathsep}{existing_pp}" if existing_pp else benchmark_dir
+        )
     llm = LLM(
-        model=model, enable_sleep_mode=True, tensor_parallel_size=1, max_model_len=256,
+        model=model, enable_sleep_mode=True, tensor_parallel_size=tp, max_model_len=256,
         max_num_seqs=2, gpu_memory_utilization=0.62, enable_prefix_caching=False,
         compilation_config={"cudagraph_capture_sizes": [1, 2]},
+        worker_extension_cls="bench_vmm_sleep_and_train_ops.TrackCWorkerMetrics",
+        disable_custom_all_reduce=disable_custom_all_reduce,
     )
     sampling = SamplingParams(temperature=0, max_tokens=12)
     prompt = "The capital of France is"
@@ -239,25 +330,32 @@ def live(model, level2):
     def greedy():
         return llm.generate([prompt], sampling, use_tqdm=False)[0].outputs[0].token_ids
 
-    before = greedy()
-    captured = compilation_counter.num_cudagraph_captured
-    assert captured > 0
-    result = {
-        "model": Path(model).name, "tensor_parallel_size": 1, "prompt": prompt,
-        "token_ids_before": before, "graphs_before_sleep": captured,
-    }
-    result["level1"] = _vmm_cycle(lambda: llm.sleep(level=1), llm.wake_up)
-    after = greedy()
-    result["level1"].update(token_ids_after=after, greedy_tokens_equal=before == after,
-                            graph_recaptures=compilation_counter.num_cudagraph_captured - captured)
-    assert before == after and compilation_counter.num_cudagraph_captured == captured
-    if level2:
-        result["level2"] = _vmm_cycle(lambda: llm.sleep(level=2), llm.wake_up)
-        result["level2"]["reload_weights_ms"] = _elapsed(lambda: llm.collective_rpc("reload_weights"))
+    def check_cycle(level):
+        pinned_before = llm.collective_rpc("track_c_pinned_bytes")
+        cycle = _vmm_cycle(lambda: llm.sleep(level=level), llm.wake_up, list(range(tp)))
+        cycle["pinned_host_bytes_before_sleep_per_worker"] = pinned_before
+        cycle["pinned_host_bytes_after_wake_per_worker"] = llm.collective_rpc("track_c_pinned_bytes")
+        if level == 2:
+            cycle["reload_weights_ms"] = _elapsed(lambda: llm.collective_rpc("reload_weights"))
         after = greedy()
-        result["level2"].update(token_ids_after=after, greedy_tokens_equal=before == after,
-                                graph_recaptures=compilation_counter.num_cudagraph_captured - captured)
-        assert before == after and compilation_counter.num_cudagraph_captured == captured
+        captures_after = llm.collective_rpc("track_c_graph_captures")
+        recaptures = [a - b for a, b in zip(captures_after, captured)]
+        cycle.update(token_ids_after=after, greedy_tokens_equal=before == after,
+                     graph_recaptures=sum(recaptures), graph_recaptures_per_worker=recaptures)
+        assert before == after and captures_after == captured
+        return cycle
+
+    before = greedy()
+    captured = llm.collective_rpc("track_c_graph_captures")
+    assert len(captured) == tp and all(count > 0 for count in captured)
+    result = {
+        "model": Path(model).name, "tensor_parallel_size": tp, "prompt": prompt,
+        "token_ids_before": before, "graphs_before_sleep_per_worker": captured,
+        "multiprocessing": tp > 1, "disable_custom_all_reduce": disable_custom_all_reduce,
+        "level1": check_cycle(1),
+    }
+    if level2:
+        result["level2"] = check_cycle(2)
     return result
 
 
@@ -269,12 +367,14 @@ def main():
     parser.add_argument("--mib", type=int, default=256)
     parser.add_argument("--model", default="/workspace/models/Qwen3-30B-A3B-FP8")
     parser.add_argument("--live-level-2", action="store_true")
+    parser.add_argument("--tp", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--disable-custom-all-reduce", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.iterations < 1 or args.mib < 1:
         parser.error("--iterations and --mib must be positive")
-    if args.section == "live" and (args.device != 0 or torch.musa.device_count() != 1):
-        parser.error("live expects one visible MUSA device")
+    if args.section == "live" and (args.device != 0 or torch.musa.device_count() != args.tp):
+        parser.error("live expects exactly --tp visible MUSA devices starting at index 0")
     torch.musa.set_device(args.device)
     torch.manual_seed(43)
     device = torch.device("musa", args.device)
@@ -283,7 +383,7 @@ def main():
     elif args.section == "vmm":
         metrics = vmm(device, args.mib)
     else:
-        metrics = live(args.model, args.live_level_2)
+        metrics = live(args.model, args.live_level_2, args.tp, args.disable_custom_all_reduce)
     report = {
         "device": torch.musa.get_device_name(device), "torch": torch.__version__,
         "torch_musa": torch_musa.__version__, "visible_devices": os.environ.get("MUSA_VISIBLE_DEVICES"),

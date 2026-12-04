@@ -1,6 +1,8 @@
-"""Ragged expert GEMMs backed by torch_musa's aten::_grouped_mm."""
+"""Ragged expert GEMMs with native MATE forward and training gradients."""
 
-from itertools import accumulate
+import ctypes
+from contextlib import contextmanager
+from functools import cache
 from operator import index
 
 import torch
@@ -9,7 +11,75 @@ from torch.autograd.function import once_differentiable
 from .ops import fused_swiglu
 
 
-def _offsets(x, weight, lengths):
+@cache
+def _mate():
+    try:
+        from mate import gemm
+    except ModuleNotFoundError as exc:
+        if exc.name != "mate":
+            raise
+        return None
+    return gemm
+
+
+@cache
+def _runtime_set_device():
+    fn = ctypes.CDLL("libmusart.so").musaSetDevice
+    fn.argtypes = [ctypes.c_int]
+    fn.restype = ctypes.c_int
+    return fn
+
+
+@contextmanager
+def _mate_device(x):
+    with torch.musa.device(x.device):
+        # Autograd's default-device thread can have a device index and no
+        # current driver context. MATE encodes tensor descriptors via libmusa.
+        status = _runtime_set_device()(x.get_device())
+        if status:
+            raise RuntimeError(f"musaSetDevice failed with status {status}")
+        yield
+
+
+@cache
+def _mate_plan(device, dispatch_name, **options):
+    from mate.jit.mubin.gemm.gemm_api import _get_gemm_mubin_runtime
+    from mate.jit.mubin.launcher import get_mubin_launch_function, render_gemm_mubin_launcher
+
+    dispatcher = _get_gemm_mubin_runtime()
+    kernel = getattr(dispatcher, dispatch_name)(**options)
+    entry, path = dispatcher.resolve_kernel_artifact(kernel)
+    # MATE's generated launcher caches MUmodule/MUfunction in DSO statics.
+    # Each primary context needs its own instance of those statics.
+    original = entry.kernel_name
+    name = f"{original}_s5000_device_{device}"
+    source = render_gemm_mubin_launcher(kernel, original).replace(f"run_{original}", f"run_{name}")
+    return str(path), get_mubin_launch_function("gemm", name, source)
+
+
+def _mate_gemm(a, b, counts, out, *, dgrad=False, wgrad=False):
+    from mate.jit.mubin.gemm.gemm_api import _estimate_optimal_block
+    from mate.jit.mubin.gemm.types import TensorMajor, TensorQuantMode
+    from mate.mate_runtime import get_physical_num_mps
+
+    device = a.get_device()
+    common = dict(type_a=a.dtype, type_b=b.dtype, type_d=out.dtype, quant_tile=128,
+                  quant_mode_a=TensorQuantMode.NO_QUANT, quant_mode_b=TensorQuantMode.NO_QUANT)
+    if wgrad:
+        path, launch = _mate_plan(device, "get_k_contig_asm_id",
+                                  major_scale_a=TensorMajor.MN, **common)
+    else:
+        num_mp = get_physical_num_mps(a.device)
+        block = _estimate_optimal_block(a.shape[0], out.shape[-1], counts.numel(), num_mp)
+        path, launch = _mate_plan(
+            device, "get_ragged_expert_layout_asm_id", candidate_block_id=block,
+            major_b=TensorMajor.MN if dgrad else TensorMajor.K, **common,
+        )
+    launch(path, a, b, out, None, None, None, counts, None, None, None)
+    return out
+
+
+def _counts(x, weight, lengths):
     if x.ndim != 2 or weight.ndim != 3 or x.shape[1] != weight.shape[2]:
         raise ValueError("Expected x[T, K] and weight[E, N, K]")
     if x.device != weight.device or x.dtype != weight.dtype:
@@ -17,66 +87,107 @@ def _offsets(x, weight, lengths):
     if isinstance(lengths, torch.Tensor):
         if lengths.ndim != 1 or lengths.dtype not in (torch.int32, torch.int64):
             raise TypeError("Expert counts must be a one-dimensional integer tensor")
+        if lengths.device.type == "musa":
+            if lengths.device != x.device or lengths.numel() != weight.shape[0]:
+                raise ValueError("Device expert counts must match weights and input device")
+            torch._assert_async((lengths >= 0).all() & (lengths.sum() == x.shape[0]),
+                                "Expert counts must partition all input rows")
+            return lengths.to(torch.int32).contiguous(), None
+        if lengths.device.type != "cpu":
+            raise ValueError("Expert counts must be on CPU or the input MUSA device")
         lengths = lengths.tolist()
     counts = tuple(map(index, lengths))
     if len(counts) != weight.shape[0] or any(n < 0 for n in counts) or sum(counts) != x.shape[0]:
         raise ValueError("Expert counts must be nonnegative and partition all input rows")
-    native = (
-        x.device.type == "musa" and hasattr(torch, "_grouped_mm") and
-        x.dtype in (torch.bfloat16, torch.float16, torch.float32) and
-        all(d and d * x.element_size() % 16 == 0 for d in weight.shape[1:])
-        and 0 < x.shape[0] < 2**31
-    )
-    if not native:
-        return counts, None
-    offsets = torch.tensor(tuple(accumulate(counts)), dtype=torch.int32, device=x.device)
-    return counts, offsets
+    return None, counts
 
 
 def _pack(x):
-    # Contiguous slices can still be misaligned after a nonzero storage offset.
     x = x.contiguous()
     return x.clone() if x.data_ptr() % 16 else x
 
 
 class MusaGroupedGemmFunction(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, weight, counts, offsets):
-        if offsets is not None:
+    def forward(ctx, x, weight, counts, host_counts, backend):
+        if backend in ("mate", "torch"):
             x, weight = _pack(x), _pack(weight)
-        ctx.save_for_backward(x, weight, offsets)
-        ctx.counts = counts
-        if offsets is not None:
+        offsets = counts.cumsum(0, dtype=torch.int32) if backend == "torch" else None
+        ctx.save_for_backward(x, weight, counts, offsets)
+        ctx.host_counts, ctx.backend = host_counts, backend
+
+        if backend == "mate":
+            out = x.new_empty((x.shape[0], weight.shape[1]))
+            with _mate_device(x):
+                return _mate_gemm(x, weight, counts, out)
+        if backend == "torch":
             return torch._grouped_mm(x, weight.mT, offs=offsets)
-        if not counts:
-            return x.new_empty((0, weight.shape[1]))
-        return torch.cat([rows @ w.T for rows, w in zip(x.split(counts), weight)])
+        if backend == "empty":
+            return x.new_zeros((x.shape[0], weight.shape[1]))
+        return torch.cat([rows @ w.T for rows, w in zip(x.split(host_counts), weight)])
 
     @staticmethod
     @once_differentiable
     def backward(ctx, grad):
-        x, weight, offsets = ctx.saved_tensors
+        x, weight, counts, offsets = ctx.saved_tensors
+        need_x, need_weight = ctx.needs_input_grad[:2]
         dx = dw = None
-        if offsets is not None:
+        if ctx.backend == "mate":
             grad = _pack(grad)
-            if ctx.needs_input_grad[0]:
+            with _mate_device(x):
+                if need_x:
+                    dx = _mate_gemm(grad, weight, counts, torch.empty_like(x), dgrad=True)
+                if need_weight:
+                    dtype = torch.float32 if x.dtype == torch.float16 else x.dtype
+                    dw = _mate_gemm(grad, x, counts, torch.zeros_like(weight, dtype=dtype),
+                                    wgrad=True).to(weight.dtype)
+        elif ctx.backend == "torch":
+            grad = _pack(grad)
+            if need_x:
                 dx = torch._grouped_mm(grad, weight, offs=offsets)
-            if ctx.needs_input_grad[1]:
+            if need_weight:
                 dw = torch._grouped_mm(grad.T, x, offs=offsets)
-        elif ctx.counts:
-            split_grad = grad.split(ctx.counts)
-            if ctx.needs_input_grad[0]:
-                dx = torch.cat([g @ w for g, w in zip(split_grad, weight)])
-            if ctx.needs_input_grad[1]:
-                dw = torch.stack([g.T @ rows for g, rows in zip(split_grad, x.split(ctx.counts))])
+        elif ctx.backend == "empty":
+            dx = torch.zeros_like(x) if need_x else None
+            dw = torch.zeros_like(weight) if need_weight else None
         else:
-            dx, dw = torch.zeros_like(x), torch.zeros_like(weight)
-        return dx, dw, None, None
+            split_grad = grad.split(ctx.host_counts)
+            if need_x:
+                dx = torch.cat([g @ w for g, w in zip(split_grad, weight)])
+            if need_weight:
+                dw = torch.stack([g.T @ rows for g, rows in zip(split_grad, x.split(ctx.host_counts))])
+        return dx, dw, None, None, None
 
 
 def musa_group_gemm(x, weight, expert_counts):
-    """Multiply expert-sorted rows by per-expert [N, K] weights, including empty experts."""
-    return MusaGroupedGemmFunction.apply(x, weight, *_offsets(x, weight, expert_counts))
+    """Multiply expert-sorted rows by per-expert [N, K] weights."""
+    counts, host = _counts(x, weight, expert_counts)
+    args = counts, host
+    if not x.numel() or not weight.numel():
+        return MusaGroupedGemmFunction.apply(x, weight, *args, "empty")
+    if x.device.type != "musa":
+        return MusaGroupedGemmFunction.apply(x, weight, *args, "reference")
+    if x.shape[0] >= 2**31 or x.dtype not in (torch.bfloat16, torch.float16, torch.float32):
+        raise ValueError("MUSA Grouped GEMM requires BF16, FP16 or FP32 and int32 token offsets")
+
+    n, k = weight.shape[1:]
+    low_precision = x.dtype in (torch.bfloat16, torch.float16)
+    if low_precision and n % 128 == k % 128 == 0 and _mate() is not None:
+        backend = "mate"
+    else:
+        backend = "torch"
+    alignment = 16 // x.element_size()
+    if backend == "torch" and (k % alignment or n % alignment):
+        if host is not None:
+            return MusaGroupedGemmFunction.apply(x, weight, *args, "reference")
+        # The grouped ATen primitive requires 16-byte leading dimensions.
+        # Padding keeps GPU counts on device even for unaligned input sizes.
+        x = torch.nn.functional.pad(x, (0, -k % alignment))
+        weight = torch.nn.functional.pad(weight, (0, -k % alignment, 0, -n % alignment))
+    if counts is None:
+        counts = torch.tensor(host, dtype=torch.int32, device=x.device)
+    out = MusaGroupedGemmFunction.apply(x, weight, counts, None, backend)
+    return out if out.shape[-1] == n else out[..., :n]
 
 
 musa_moe_grouped_gemm = musa_group_gemm
@@ -149,7 +260,7 @@ def veomni_fused_moe_forward(
     if ep_state.ep_enabled:
         sorted_out = _expert_parallel(sorted_x, counts, weights, ep_state.ep_group)
     else:
-        sorted_out = _experts(sorted_x, counts.tolist(), *weights)
+        sorted_out = _experts(sorted_x, counts, *weights)
     out = torch.empty_like(sorted_out).index_copy_(0, order, sorted_out)
     weighted = out.view(x.shape[0], top_k, out.shape[-1]) * routing_weights.reshape(x.shape[0], top_k, 1)
     return weighted.sum(1).reshape(hidden_states.shape)

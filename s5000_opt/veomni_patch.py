@@ -19,6 +19,10 @@ def install() -> bool:
         from veomni.ops.config.registry import BackendSpec, get_op
         from veomni.ops.kernel_registry import KERNEL_REGISTRY, HardwareRequirement, KernelSpec
         from veomni.ops.kernels import moe
+        from veomni.models import auto
+        from veomni.models.transformers.qwen3_5.qwen3_5_musa_runtime_patch import (
+            install_qwen3_5_musa_rotary_patch,
+        )
 
         from kernels.train_ops import fused_vision_rope_3d, musa_swiglu_mlp
         from kernels.train_ops.musa_moe_grouped_gemm import veomni_fused_moe_forward
@@ -49,6 +53,20 @@ def install() -> bool:
             bind_lora_moe_kernels(fused_moe_kernel)
 
         moe.apply_veomni_fused_moe_patch = bind_moe
+        original_bind = auto._bind_veomni_ops
+
+        def bind_model(modeling_module, ops_config):
+            family = modeling_module.__name__.split(".")[-3:]
+            if (
+                getattr(ops_config, "rotary_pos_emb_vision_implementation", "eager") == "s5000"
+                and ("qwen3_5" in family or "qwen3_5_moe" in family)
+                and hasattr(modeling_module, "apply_rotary_pos_emb_vision")
+                and not hasattr(modeling_module, "veomni_apply_rotary_pos_emb_vision")
+            ):
+                install_qwen3_5_musa_rotary_patch(modeling_module, install_text=False, install_vision=True)
+            return original_bind(modeling_module, ops_config)
+
+        auto._bind_veomni_ops = bind_model
         _INSTALLED = True
         return True
 
@@ -56,10 +74,20 @@ def install() -> bool:
 def __getattr__(name):
     if name == "S5000SwiGLUMLP":
         # The config registry expects a MLP class, while OpSlot takes an unbound forward.
-        from transformers.models.qwen2.modeling_qwen2 import Qwen2MLP
+        from torch import nn
         from kernels.train_ops import musa_swiglu_mlp
 
-        class S5000SwiGLUMLP(Qwen2MLP):
+        class S5000SwiGLUMLP(nn.Module):
+            def __init__(self, config, intermediate_size=None, **linear_kwargs):
+                super().__init__()
+                self.config = config
+                self.hidden_size = config.hidden_size
+                self.intermediate_size = config.intermediate_size if intermediate_size is None else intermediate_size
+                bias = linear_kwargs.pop("bias", getattr(config, "mlp_bias", False))
+                self.gate_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=bias, **linear_kwargs)
+                self.up_proj = nn.Linear(self.hidden_size, self.intermediate_size, bias=bias, **linear_kwargs)
+                self.down_proj = nn.Linear(self.intermediate_size, self.hidden_size, bias=bias, **linear_kwargs)
+
             forward = musa_swiglu_mlp
 
         S5000SwiGLUMLP.__qualname__ = name

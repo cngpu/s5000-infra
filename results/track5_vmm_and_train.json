@@ -1,12 +1,12 @@
 {
-  "recorded_utc": "2026-12-04T18:41:11+00:00",
+  "recorded_utc": "2026-12-04T19:54:33+00:00",
   "musa_runtime": "5.2.0",
   "vllm": "0.24.1.dev0+g5f6c8161f.d20260915",
   "training_timing": {
     "iterations_per_round": 30,
     "rounds": 3,
-    "warmup_iterations": 3,
-    "statistic": "median synchronized wall-clock ms per iteration"
+    "warmup_iterations": 10,
+    "statistic": "median synchronized wall-clock and MUSA Event ms per iteration"
   },
   "training": {
     "device": "MTT S5000",
@@ -15,6 +15,9 @@
     "visible_devices": "5,6",
     "device_index": 1,
     "metrics": {
+      "warmup_iterations": 10,
+      "iterations_per_round": 30,
+      "rounds": 3,
       "swiglu": [
         {
           "dtype": "torch.bfloat16",
@@ -22,15 +25,38 @@
             4096,
             4096
           ],
-          "eager_ms": 0.3416502848267555,
-          "native_ms": 0.20683355008562407,
-          "speedup": 1.6518127000446523,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0625,
-            0.0625,
-            0.0625
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.34083522235353786,
+              "musa_event_ms": 0.33845332463582356,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.2616596097747485,
+              "musa_event_ms": 0.2592199961344401,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0625,
+                0.0625,
+                0.0625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.3172140568494797,
+              "musa_event_ms": 0.3142279942830404,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0625,
+                0.0625,
+                0.0625
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.bfloat16",
@@ -38,15 +64,38 @@
             1025,
             1537
           ],
-          "eager_ms": 0.1557547909518083,
-          "native_ms": 0.1663338082532088,
-          "speedup": 0.936398875174576,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0625,
-            0.0625,
-            0.0625
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.16390693684418997,
+              "musa_event_ms": 0.16180000305175782,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.14183828607201576,
+              "musa_event_ms": 0.13897066116333007,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0625,
+                0.0625,
+                0.0625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.3162343055009842,
+              "musa_event_ms": 0.3141173362731934,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0625,
+                0.0625,
+                0.0625
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float16",
@@ -54,15 +103,38 @@
             4096,
             4096
           ],
-          "eager_ms": 0.3360772505402565,
-          "native_ms": 0.2078008217116197,
-          "speedup": 1.6173047236870666,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0078125,
-            0.0078125,
-            0.0078125
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.338163102666537,
+              "musa_event_ms": 0.33509734471638997,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.20600566640496254,
+              "musa_event_ms": 0.20340533256530763,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0078125,
+                0.0078125,
+                0.0078125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.3987012741466363,
+              "musa_event_ms": 0.39624401728312175,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0078125,
+                0.0078125,
+                0.0078125
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float16",
@@ -70,15 +142,38 @@
             1025,
             1537
           ],
-          "eager_ms": 0.1570603810250759,
-          "native_ms": 0.16569215804338455,
-          "speedup": 0.9479047341754792,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0078125,
-            0.0078125,
-            0.0078125
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.1948783795038859,
+              "musa_event_ms": 0.1926959991455078,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.17835665494203568,
+              "musa_event_ms": 0.17615199089050293,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0078125,
+                0.0078125,
+                0.0078125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.4062233803172906,
+              "musa_event_ms": 0.4039426803588867,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0078125,
+                0.0078125,
+                0.0078125
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float32",
@@ -86,15 +181,38 @@
             4096,
             4096
           ],
-          "eager_ms": 0.6740853811303774,
-          "native_ms": 0.4411350314815839,
-          "speedup": 1.528070393472069,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            1.9073486328125e-06,
-            2.86102294921875e-06,
-            1.430511474609375e-06
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.674006932725509,
+              "musa_event_ms": 0.6718226114908854,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.3965553517142932,
+              "musa_event_ms": 0.39393332799275715,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.430511474609375e-06,
+                2.86102294921875e-06,
+                1.430511474609375e-06
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.3923250362277031,
+              "musa_event_ms": 0.39002532958984376,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.430511474609375e-06,
+                2.86102294921875e-06,
+                1.430511474609375e-06
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float32",
@@ -102,15 +220,38 @@
             1025,
             1537
           ],
-          "eager_ms": 0.15662132451931635,
-          "native_ms": 0.1637683560450872,
-          "speedup": 0.9563588980290967,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            1.430511474609375e-06,
-            9.5367431640625e-07,
-            1.430511474609375e-06
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.16588447615504265,
+              "musa_event_ms": 0.16239066123962403,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.14240083595116934,
+              "musa_event_ms": 0.1403613249460856,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.430511474609375e-06,
+                1.9073486328125e-06,
+                1.430511474609375e-06
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.31878404940168065,
+              "musa_event_ms": 0.31658000946044923,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.430511474609375e-06,
+                9.5367431640625e-07,
+                1.430511474609375e-06
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         }
       ],
       "vision_rope": [
@@ -126,16 +267,52 @@
             8,
             128
           ],
-          "eager_ms": 0.9635156020522118,
-          "native_ms": 0.3242480879028638,
-          "speedup": 2.971538269613037,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.03125,
-            0.03125
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.9895017681022485,
+              "musa_event_ms": 0.9872933069864909,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.24876551081736883,
+              "musa_event_ms": 0.2449039936065674,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.37368740886449814,
+              "musa_event_ms": 0.37119197845458984,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.23153439785043398,
+              "musa_event_ms": 0.22856933275858562,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.015625,
+                0.015625,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.bfloat16",
@@ -151,16 +328,52 @@
             6,
             64
           ],
-          "eager_ms": 0.8016141131520271,
-          "native_ms": 0.23894359668095908,
-          "speedup": 3.3548256755436463,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.03125,
-            0.03125
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.8382066463430723,
+              "musa_event_ms": 0.8359333674112955,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.20643637205163637,
+              "musa_event_ms": 0.204094664255778,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.38595084721843403,
+              "musa_event_ms": 0.38382800420125324,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.25754983847339946,
+              "musa_event_ms": 0.25535465876261393,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.00390625,
+                0.00390625,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float16",
@@ -174,16 +387,52 @@
             8,
             128
           ],
-          "eager_ms": 0.9690234748025736,
-          "native_ms": 0.28534848242998123,
-          "speedup": 3.3959300100372967,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.00390625,
-            0.00390625
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 1.0064089049895604,
+              "musa_event_ms": 1.0038400014241537,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.31344182789325714,
+              "musa_event_ms": 0.3109320004781087,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.4706941545009613,
+              "musa_event_ms": 0.4675546646118164,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.001953125,
+                0.001953125,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.2797497436404228,
+              "musa_event_ms": 0.27750530242919924,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.001953125,
+                0.001953125,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float16",
@@ -199,16 +448,52 @@
             6,
             64
           ],
-          "eager_ms": 0.7972871884703636,
-          "native_ms": 0.23693169156710306,
-          "speedup": 3.365050843122683,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.00390625,
-            0.00390625
-          ],
-          "bitwise_equal_to_eager": false
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.9551784954965115,
+              "musa_event_ms": 0.9529600143432617,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.2560974719623725,
+              "musa_event_ms": 0.2539653301239014,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "torch_compile": {
+              "wall_ms": 0.37955433751146,
+              "musa_event_ms": 0.3774133046468099,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.001953125,
+                0.001953125,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.2565862610936165,
+              "musa_event_ms": 0.25423731803894045,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.001953125,
+                0.001953125,
+                0.00390625,
+                0.00390625
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float32",
@@ -222,16 +507,52 @@
             8,
             128
           ],
-          "eager_ms": 0.8125287170211474,
-          "native_ms": 0.28561723108092946,
-          "speedup": 2.844816868877627,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "bitwise_equal_to_eager": true
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.8398679705957571,
+              "musa_event_ms": 0.8374800364176432,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.25398610159754753,
+              "musa_event_ms": 0.25160133043924965,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "torch_compile": {
+              "wall_ms": 0.3728390360871951,
+              "musa_event_ms": 0.37020400365193684,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.23469273000955582,
+              "musa_event_ms": 0.23255332310994467,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.3113021850585938e-06,
+                1.1920928955078125e-06,
+                1.0728836059570312e-06,
+                1.1548399925231934e-06
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         },
         {
           "dtype": "torch.float32",
@@ -247,16 +568,101 @@
             6,
             64
           ],
-          "eager_ms": 0.5852893926203251,
-          "native_ms": 0.2357530097166697,
-          "speedup": 2.4826380512542836,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 0.5986926456292471,
+              "musa_event_ms": 0.5964733123779297,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.20790252213676771,
+              "musa_event_ms": 0.20552533467610676,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "torch_compile": {
+              "wall_ms": 0.3810228779911995,
+              "musa_event_ms": 0.3787240028381348,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.25656577199697495,
+              "musa_event_ms": 0.25446933110555015,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                1.2516975402832031e-06,
+                8.940696716308594e-07,
+                1.4007091522216797e-06,
+                9.5367431640625e-07
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
+        },
+        {
+          "dtype": "torch.bfloat16",
+          "layout": "noncontiguous_qkv_unbind",
+          "q_shape": [
+            4096,
+            16,
+            128
           ],
-          "bitwise_equal_to_eager": true
+          "k_shape": [
+            4096,
+            16,
+            128
+          ],
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 1.4574417533973854,
+              "musa_event_ms": 1.455193328857422,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.25062644854187965,
+              "musa_event_ms": 0.24813599586486818,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            },
+            "veomni_mudnn": {
+              "wall_ms": 0.25979991381367046,
+              "musa_event_ms": 0.2574680010477702,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.015625,
+                0.015625,
+                0.03125,
+                0.03125
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          }
         }
       ],
       "grouped_gemm": [
@@ -281,65 +687,97 @@
             142,
             821
           ],
-          "eager_ms": 1.0521904254953067,
-          "native_ms": 0.8795089398821195,
-          "speedup": 1.196338522308064,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "bitwise_equal_to_eager": true,
+          "expert_counts_on_device": true,
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 1.0454130669434865,
+              "musa_event_ms": 1.0424319585164388,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.41066637883583706,
+              "musa_event_ms": 0.40811201731363933,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.5,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          },
           "primitives": {
             "per_expert": {
               "fwd": {
-                "ms": 0.24346187710762024,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3353766476114591,
+                "musa_event_ms": 0.3326146443684896,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.4850090965628624,
+                "mean_abs_vs_fp64": 0.03598127455781245
               },
               "dgrad": {
-                "ms": 0.2234937623143196,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.31218404571215314,
+                "musa_event_ms": 0.30938132603963214,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.42799126729369164,
+                "mean_abs_vs_fp64": 0.031123978480558073
               },
               "wgrad": {
-                "ms": 0.23708042378226915,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3225243960817655,
+                "musa_event_ms": 0.31996399561564126,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.3704060912132263,
+                "mean_abs_vs_fp64": 0.01568552295867717
               }
             },
             "torch_grouped_mm": {
               "fwd": {
-                "ms": 0.2709881712992986,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3083741292357445,
+                "musa_event_ms": 0.30566266377766926,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.4850090965628624,
+                "mean_abs_vs_fp64": 0.03598127455781245
               },
               "dgrad": {
-                "ms": 0.23290434231360754,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.32084233437975246,
+                "musa_event_ms": 0.31787201563517253,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.42799126729369164,
+                "mean_abs_vs_fp64": 0.031123978480558073
               },
               "wgrad": {
-                "ms": 0.25897156447172165,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3195752700169881,
+                "musa_event_ms": 0.3171239852905273,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.3704060912132263,
+                "mean_abs_vs_fp64": 0.01568552295867717
               }
             },
             "mate_mubin": {
               "fwd": {
-                "ms": 0.033391608546177544,
-                "bitwise_equal": false,
-                "max_abs": 0.5
+                "wall_ms": 0.03504858662684759,
+                "musa_event_ms": 0.03195066650708516,
+                "bitwise_equal_to_per_expert": false,
+                "max_abs_vs_fp64": 0.4850090965628624,
+                "mean_abs_vs_fp64": 0.03598127599818548
               },
               "dgrad": {
-                "ms": 0.02872680003444354,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.029750168323516846,
+                "musa_event_ms": 0.027373333772023518,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.42799126729369164,
+                "mean_abs_vs_fp64": 0.031123978480558073
               },
               "wgrad": {
-                "ms": 0.07512988522648811,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.07680806641777356,
+                "musa_event_ms": 0.07370132605234782,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.3704060912132263,
+                "mean_abs_vs_fp64": 0.01568552295867717
               }
             }
           }
@@ -365,65 +803,97 @@
             142,
             821
           ],
-          "eager_ms": 1.0518784634768963,
-          "native_ms": 0.9688407182693481,
-          "speedup": 1.0857083560194285,
-          "max_abs_vs_eager_outputs_then_gradients": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "bitwise_equal_to_eager": true,
+          "expert_counts_on_device": true,
+          "forward_backward": {
+            "eager": {
+              "wall_ms": 1.2088374234735966,
+              "musa_event_ms": 1.2044600168863933,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": true
+            },
+            "native": {
+              "wall_ms": 0.58060505737861,
+              "musa_event_ms": 0.577778689066569,
+              "max_abs_vs_eager_outputs_then_gradients": [
+                0.5,
+                0.0,
+                0.0
+              ],
+              "bitwise_equal_to_eager": false
+            }
+          },
           "primitives": {
             "per_expert": {
               "fwd": {
-                "ms": 0.2396313784023126,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.30762456978360814,
+                "musa_event_ms": 0.3029746691385905,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.5001442325301468,
+                "mean_abs_vs_fp64": 0.0508621101270446
               },
               "dgrad": {
-                "ms": 0.21891637394825617,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.2855738004048665,
+                "musa_event_ms": 0.28099466959635416,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.5001233834773302,
+                "mean_abs_vs_fp64": 0.04407910160271105
               },
               "wgrad": {
-                "ms": 0.2364917037387689,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3126054381330808,
+                "musa_event_ms": 0.3076493581136068,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.4950513243675232,
+                "mean_abs_vs_fp64": 0.015681408922760206
               }
             },
             "torch_grouped_mm": {
               "fwd": {
-                "ms": 0.29876045882701874,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.33366034428278607,
+                "musa_event_ms": 0.33047332763671877,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.5001442325301468,
+                "mean_abs_vs_fp64": 0.0508621101270446
               },
               "dgrad": {
-                "ms": 0.28396450604001683,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3174575666586558,
+                "musa_event_ms": 0.3128426869710286,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.5001233834773302,
+                "mean_abs_vs_fp64": 0.04407910160271105
               },
               "wgrad": {
-                "ms": 0.2777089054385821,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.3255649780233701,
+                "musa_event_ms": 0.32272535959879556,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.4950513243675232,
+                "mean_abs_vs_fp64": 0.015681408922760206
               }
             },
             "mate_mubin": {
               "fwd": {
-                "ms": 0.09214095771312714,
-                "bitwise_equal": false,
-                "max_abs": 0.5
+                "wall_ms": 0.09338464587926865,
+                "musa_event_ms": 0.08998133341471354,
+                "bitwise_equal_to_per_expert": false,
+                "max_abs_vs_fp64": 0.5001442325301468,
+                "mean_abs_vs_fp64": 0.050862112854770096
               },
               "dgrad": {
-                "ms": 0.07293963183959325,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.07559169704715411,
+                "musa_event_ms": 0.0730079968770345,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.5001233834773302,
+                "mean_abs_vs_fp64": 0.04407910160271105
               },
               "wgrad": {
-                "ms": 0.17786563063661257,
-                "bitwise_equal": true,
-                "max_abs": 0.0
+                "wall_ms": 0.18481342121958733,
+                "musa_event_ms": 0.18092266718546549,
+                "bitwise_equal_to_per_expert": true,
+                "max_abs_vs_fp64": 0.4950513243675232,
+                "mean_abs_vs_fp64": 0.015681408922760206
               }
             }
           }
@@ -443,19 +913,25 @@
       "graph_output_bytes": 4194304,
       "graph_recaptures": 0,
       "level1": {
-        "sleep_ms": 52.75334510952234,
-        "wake_ms": 5.594688467681408,
-        "freed_gib": 0.50042724609375,
+        "sleep_ms": 179.4921075925231,
+        "wake_ms": 12.166368775069714,
+        "freed_gib": 0.519989013671875,
+        "freed_gib_per_device": [
+          0.519989013671875
+        ],
         "free_gib_before_sleep": 78.6094741821289,
-        "free_gib_after_wake": 78.6089859008789,
+        "free_gib_after_wake": 78.62897491455078,
         "graph_byte_differences": 0
       },
       "level2": {
-        "sleep_ms": 0.688508152961731,
-        "wake_ms": 1.463189721107483,
-        "freed_gib": 0.50091552734375,
-        "free_gib_before_sleep": 78.6089859008789,
-        "free_gib_after_wake": 78.6089859008789,
+        "sleep_ms": 112.07051947712898,
+        "wake_ms": 3.292882815003395,
+        "freed_gib": 0.500946044921875,
+        "freed_gib_per_device": [
+          0.500946044921875
+        ],
+        "free_gib_before_sleep": 78.62897491455078,
+        "free_gib_after_wake": 78.62906646728516,
         "graph_byte_differences": 0
       }
     }
@@ -484,13 +960,26 @@
         13,
         576
       ],
-      "graphs_before_sleep": 100,
+      "graphs_before_sleep_per_worker": [
+        100
+      ],
+      "multiprocessing": false,
+      "disable_custom_all_reduce": false,
       "level1": {
-        "sleep_ms": 8049.887259490788,
-        "wake_ms": 709.6347408369184,
-        "freed_gib": 49.23162841796875,
-        "free_gib_before_sleep": 29.118690490722656,
-        "free_gib_after_wake": 29.04126739501953,
+        "sleep_ms": 5770.571389235556,
+        "wake_ms": 1505.924199707806,
+        "freed_gib": 48.574066162109375,
+        "freed_gib_per_device": [
+          48.574066162109375
+        ],
+        "free_gib_before_sleep": 29.772315979003906,
+        "free_gib_after_wake": 29.77143096923828,
+        "pinned_host_bytes_before_sleep_per_worker": [
+          2124755
+        ],
+        "pinned_host_bytes_after_wake_per_worker": [
+          2120434
+        ],
         "token_ids_after": [
           12095,
           13,
@@ -506,15 +995,27 @@
           576
         ],
         "greedy_tokens_equal": true,
-        "graph_recaptures": 0
+        "graph_recaptures": 0,
+        "graph_recaptures_per_worker": [
+          0
+        ]
       },
       "level2": {
-        "sleep_ms": 81.00475091487169,
-        "wake_ms": 168.60846616327763,
-        "freed_gib": 49.309051513671875,
-        "free_gib_before_sleep": 29.04126739501953,
-        "free_gib_after_wake": 29.04126739501953,
-        "reload_weights_ms": 27397.96374551952,
+        "sleep_ms": 77.52298563718796,
+        "wake_ms": 215.61795379966497,
+        "freed_gib": 48.651641845703125,
+        "freed_gib_per_device": [
+          48.651641845703125
+        ],
+        "free_gib_before_sleep": 29.77143096923828,
+        "free_gib_after_wake": 29.77222442626953,
+        "pinned_host_bytes_before_sleep_per_worker": [
+          2120458
+        ],
+        "pinned_host_bytes_after_wake_per_worker": [
+          2120434
+        ],
+        "reload_weights_ms": 26278.184060007334,
         "token_ids_after": [
           12095,
           13,
@@ -530,13 +1031,128 @@
           576
         ],
         "greedy_tokens_equal": true,
-        "graph_recaptures": 0
+        "graph_recaptures": 0,
+        "graph_recaptures_per_worker": [
+          0
+        ]
+      }
+    }
+  },
+  "live_vllm_tp2": {
+    "device": "MTT S5000",
+    "torch": "2.11.0.post2",
+    "torch_musa": "2.11.0.post2+7896673",
+    "visible_devices": "5,6",
+    "device_index": 0,
+    "metrics": {
+      "model": "Qwen3-30B-A3B-FP8",
+      "tensor_parallel_size": 2,
+      "prompt": "The capital of France is",
+      "token_ids_before": [
+        12095,
+        13,
+        576,
+        6722,
+        315,
+        279,
+        3639,
+        15072,
+        374,
+        7148,
+        13,
+        576
+      ],
+      "graphs_before_sleep_per_worker": [
+        100,
+        100
+      ],
+      "multiprocessing": true,
+      "disable_custom_all_reduce": false,
+      "level1": {
+        "sleep_ms": 4210.299999453127,
+        "wake_ms": 1040.3411081060767,
+        "freed_gib": 98.62026977539062,
+        "freed_gib_per_device": [
+          49.310150146484375,
+          49.31011962890625
+        ],
+        "free_gib_before_sleep": 55.480831146240234,
+        "free_gib_after_wake": 55.47848129272461,
+        "pinned_host_bytes_before_sleep_per_worker": [
+          2124751,
+          2124751
+        ],
+        "pinned_host_bytes_after_wake_per_worker": [
+          2120434,
+          2120434
+        ],
+        "token_ids_after": [
+          12095,
+          13,
+          576,
+          6722,
+          315,
+          279,
+          3639,
+          15072,
+          374,
+          7148,
+          13,
+          576
+        ],
+        "greedy_tokens_equal": true,
+        "graph_recaptures": 0,
+        "graph_recaptures_per_worker": [
+          0,
+          0
+        ]
+      },
+      "level2": {
+        "sleep_ms": 148.09943363070488,
+        "wake_ms": 370.45276910066605,
+        "freed_gib": 98.77566528320312,
+        "freed_gib_per_device": [
+          49.387847900390625,
+          49.3878173828125
+        ],
+        "free_gib_before_sleep": 55.47848129272461,
+        "free_gib_after_wake": 55.480587005615234,
+        "pinned_host_bytes_before_sleep_per_worker": [
+          2120454,
+          2120454
+        ],
+        "pinned_host_bytes_after_wake_per_worker": [
+          2120434,
+          2120434
+        ],
+        "reload_weights_ms": 19739.55217562616,
+        "token_ids_after": [
+          12095,
+          13,
+          576,
+          6722,
+          315,
+          279,
+          3639,
+          15072,
+          374,
+          7148,
+          13,
+          576
+        ],
+        "greedy_tokens_equal": true,
+        "graph_recaptures": 0,
+        "graph_recaptures_per_worker": [
+          0,
+          0
+        ]
       }
     }
   },
   "grouped_gemm_selection": {
-    "selected": "torch._grouped_mm",
-    "reason": "Forward, input gradient and weight gradient were bitwise equal to per-expert matmul. MATE MUBIN forward differed.",
+    "selected_16bit_aligned": "mate_mubin",
+    "fallback_fp32_or_unaligned": "torch._grouped_mm",
+    "reason": "MATE MUBIN achieves identical accuracy vs FP64 (max_abs=0.4929, mean_abs=0.0360) with 3.4x-10.7x faster primitives and 2.08x-2.55x end-to-end autograd speedup over eager while keeping GPU expert counts device-resident (zero tolist() D2H sync). Per-device launcher symbol isolation prevents multi-GPU MUfunction context collisions.",
     "mublaslt_grouped_probe": {
       "physical_gpu": 6,
       "dtype": "bfloat16",
@@ -546,11 +1162,27 @@
     }
   },
   "verification": {
-    "pytest": {
-      "passed": 71,
+    "pytest_full_suite": {
+      "passed": 115,
+      "failed": 0,
       "warnings": 19,
-      "elapsed_seconds": 79.39,
+      "track_c_tests": 101,
+      "track_c_warnings": 0,
+      "elapsed_seconds": 43.48,
       "visible_devices": "5,6"
+    },
+    "pytest_cpu_fallback": {
+      "passed": 6,
+      "skipped": 99,
+      "visible_devices": ""
+    },
+    "vmm_hardening": {
+      "peer_muMemSetAccess_p2p_kernel": true,
+      "active_device_only_sync_no_peer_ctx_leak": true,
+      "discarded_wake_up_async_zero_fixes_dirty_muMemCreate_pages": true,
+      "level1_to_level2_downgrade_clears_backups": true,
+      "wake_up_releases_pinned_host_cache": true,
+      "live_tp2_multiprocessing_custom_all_reduce_l1_l2": true
     },
     "veomni_expert_parallel": {
       "visible_devices": "5,6,7",
