@@ -27,66 +27,18 @@
     }
   },
   "qwen3_30b_a3b_fp8_tp1": {
-    "model": "/workspace/models/Qwen3-30B-A3B-FP8",
+    "s5000_opt_enable": 1,
+    "case": "optimized",
+    "run": "warm",
+    "init_s": 48.566695,
     "tp": 1,
     "ep": false,
     "enable_prefix_caching": false,
     "max_model_len": 4096,
-    "max_num_seqs": 64,
-    "gpu_memory_utilization": 0.8,
-    "init_s": 49.429184,
+    "max_num_seqs": 256,
+    "max_num_batched_tokens": 16384,
     "gpu_memory_total_bytes": 85804969984,
-    "gpu_memory_free_after_init_bytes": 16964964352,
-    "gpu_memory_delta_bytes": 68208205824,
-    "benchmarks": [
-      {
-        "batch": 1,
-        "input_tokens": 481,
-        "output_tokens": 64,
-        "seconds": 0.907574,
-        "output_tokens_per_s": 70.517701
-      },
-      {
-        "batch": 8,
-        "input_tokens": 3848,
-        "output_tokens": 512,
-        "seconds": 0.901677,
-        "output_tokens_per_s": 567.830604
-      },
-      {
-        "batch": 32,
-        "input_tokens": 15392,
-        "output_tokens": 2048,
-        "seconds": 1.534194,
-        "output_tokens_per_s": 1334.903033
-      },
-      {
-        "batch": 64,
-        "input_tokens": 30784,
-        "output_tokens": 4096,
-        "seconds": 2.531775,
-        "output_tokens_per_s": 1617.837606
-      }
-    ],
-    "patch_stats": {
-      "graph_budget_applied": 1,
-      "ar_rms_val_repaired": 0,
-      "silu_block_quant": 0,
-      "silu_colmajor": 0,
-      "silu_musa_large": 0,
-      "silu_deepgemm": 0,
-      "add_rms_deepgemm": 1410,
-      "moe_sum": 1440,
-      "topk_softmax": 1440,
-      "grouped_topk": 0,
-      "kv_offload_h2d": 0,
-      "kv_offload_d2h": 0,
-      "kv_offload_bytes": 0,
-      "kv_offload_fallbacks": 0
-    },
-    "compile_cache_warm": true,
-    "warmup": "One untimed generation at each measured batch size with the same 481-token prompt and 64-token decode.",
-    "call_counter_scope": "In-process engine. Counters observe Python dispatch during warmup, graph capture, and eager execution.",
+    "gpu_memory_delta_bytes": 69206319104,
     "graph_mode": "FULL_DECODE_ONLY",
     "graph_capture_sizes": [
       1,
@@ -97,8 +49,312 @@
       24,
       32,
       48,
-      64
-    ]
+      64,
+      96,
+      128,
+      192,
+      256
+    ],
+    "benchmarks": [
+      {
+        "batch": 1,
+        "input_tokens": 488,
+        "output_tokens": 64,
+        "seconds": 0.891185,
+        "output_tokens_per_s": 71.814518
+      },
+      {
+        "batch": 8,
+        "input_tokens": 3904,
+        "output_tokens": 512,
+        "seconds": 1.114269,
+        "output_tokens_per_s": 459.494135
+      },
+      {
+        "batch": 32,
+        "input_tokens": 15616,
+        "output_tokens": 2048,
+        "seconds": 1.817239,
+        "output_tokens_per_s": 1126.984599
+      },
+      {
+        "batch": 64,
+        "input_tokens": 31232,
+        "output_tokens": 4096,
+        "seconds": 2.727349,
+        "output_tokens_per_s": 1501.824439
+      }
+    ],
+    "patch_stats": {
+      "graph_budget_applied": 1,
+      "ar_rms_val_repaired": 0,
+      "silu_block_quant": 0,
+      "silu_colmajor": 0,
+      "silu_musa_large": 0,
+      "silu_deepgemm": 0,
+      "add_rms_deepgemm": 1786,
+      "moe_sum": 1824,
+      "topk_softmax": 1824,
+      "grouped_topk": 0,
+      "kv_offload_h2d": 0,
+      "kv_offload_d2h": 0,
+      "kv_offload_bytes": 0,
+      "kv_offload_fallbacks": 0
+    },
+    "compile_cache_warm": true,
+    "graph_capture_size_count": 13,
+    "startup": {
+      "cold": {
+        "init_s": 91.731461,
+        "capture_s": 10.0,
+        "capture_gib": 0.15
+      },
+      "warm": {
+        "init_s": 48.566695,
+        "capture_s": 3.0,
+        "capture_gib": 0.15
+      }
+    },
+    "adaptive_budget": {
+      "safe_cap": 1750,
+      "applied": true
+    }
+  },
+  "qwen3_30b_a3b_fp8_tp1_stock": {
+    "default_51_sizes": {
+      "s5000_opt_enable": 0,
+      "case": "stock_default",
+      "run": "warm",
+      "init_s": 64.057555,
+      "tp": 1,
+      "ep": false,
+      "enable_prefix_caching": false,
+      "max_model_len": 4096,
+      "max_num_seqs": 256,
+      "max_num_batched_tokens": 16384,
+      "gpu_memory_total_bytes": 85804969984,
+      "gpu_memory_delta_bytes": 77100752896,
+      "graph_mode": "FULL_AND_PIECEWISE",
+      "graph_capture_sizes": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        24,
+        32,
+        40,
+        48,
+        56,
+        64,
+        72,
+        80,
+        88,
+        96,
+        104,
+        112,
+        120,
+        128,
+        136,
+        144,
+        152,
+        160,
+        168,
+        176,
+        184,
+        192,
+        200,
+        208,
+        216,
+        224,
+        232,
+        240,
+        248,
+        256,
+        272,
+        288,
+        304,
+        320,
+        336,
+        352,
+        368,
+        384,
+        400,
+        416,
+        432,
+        448,
+        464,
+        480,
+        496,
+        512
+      ],
+      "benchmarks": [
+        {
+          "batch": 1,
+          "input_tokens": 488,
+          "output_tokens": 64,
+          "seconds": 0.862855,
+          "output_tokens_per_s": 74.172329
+        },
+        {
+          "batch": 8,
+          "input_tokens": 3904,
+          "output_tokens": 512,
+          "seconds": 1.015917,
+          "output_tokens_per_s": 503.978002
+        },
+        {
+          "batch": 32,
+          "input_tokens": 15616,
+          "output_tokens": 2048,
+          "seconds": 1.731684,
+          "output_tokens_per_s": 1182.664042
+        },
+        {
+          "batch": 64,
+          "input_tokens": 31232,
+          "output_tokens": 4096,
+          "seconds": 2.673791,
+          "output_tokens_per_s": 1531.907089
+        }
+      ],
+      "patch_stats": {
+        "graph_budget_applied": 0,
+        "ar_rms_val_repaired": 0,
+        "silu_block_quant": 0,
+        "silu_colmajor": 0,
+        "silu_musa_large": 0,
+        "silu_deepgemm": 0,
+        "add_rms_deepgemm": 0,
+        "moe_sum": 0,
+        "topk_softmax": 0,
+        "grouped_topk": 0,
+        "kv_offload_h2d": 0,
+        "kv_offload_d2h": 0,
+        "kv_offload_bytes": 0,
+        "kv_offload_fallbacks": 0
+      },
+      "compile_cache_warm": true,
+      "graph_capture_size_count": 51,
+      "startup": {
+        "cold": {
+          "init_s": 284.337346,
+          "capture_s": 176.0,
+          "capture_gib": 7.59
+        },
+        "warm": {
+          "init_s": 64.057555,
+          "capture_s": 16.0,
+          "capture_gib": 7.6
+        }
+      },
+      "legacy_graph_cap_env": {
+        "VLLM_MUSA_GRAPH_CAP": 1900,
+        "s5000_opt_graph_hook_active": false
+      }
+    },
+    "fixed_sizes_control": {
+      "s5000_opt_enable": 0,
+      "case": "stock_fixed",
+      "run": "warm",
+      "init_s": 49.798131,
+      "tp": 1,
+      "ep": false,
+      "enable_prefix_caching": false,
+      "max_model_len": 4096,
+      "max_num_seqs": 256,
+      "max_num_batched_tokens": 16384,
+      "gpu_memory_total_bytes": 85804969984,
+      "gpu_memory_delta_bytes": 69202124800,
+      "graph_mode": "FULL_DECODE_ONLY",
+      "graph_capture_sizes": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        192,
+        256
+      ],
+      "benchmarks": [
+        {
+          "batch": 1,
+          "input_tokens": 488,
+          "output_tokens": 64,
+          "seconds": 0.885901,
+          "output_tokens_per_s": 72.242833
+        },
+        {
+          "batch": 8,
+          "input_tokens": 3904,
+          "output_tokens": 512,
+          "seconds": 1.100685,
+          "output_tokens_per_s": 465.164699
+        },
+        {
+          "batch": 32,
+          "input_tokens": 15616,
+          "output_tokens": 2048,
+          "seconds": 1.786936,
+          "output_tokens_per_s": 1146.095596
+        },
+        {
+          "batch": 64,
+          "input_tokens": 31232,
+          "output_tokens": 4096,
+          "seconds": 2.739439,
+          "output_tokens_per_s": 1495.196569
+        }
+      ],
+      "patch_stats": {
+        "graph_budget_applied": 0,
+        "ar_rms_val_repaired": 0,
+        "silu_block_quant": 0,
+        "silu_colmajor": 0,
+        "silu_musa_large": 0,
+        "silu_deepgemm": 0,
+        "add_rms_deepgemm": 0,
+        "moe_sum": 0,
+        "topk_softmax": 0,
+        "grouped_topk": 0,
+        "kv_offload_h2d": 0,
+        "kv_offload_d2h": 0,
+        "kv_offload_bytes": 0,
+        "kv_offload_fallbacks": 0
+      },
+      "compile_cache_warm": true,
+      "graph_capture_size_count": 13,
+      "startup": {
+        "cold": {
+          "init_s": 92.61155,
+          "capture_s": 10.0,
+          "capture_gib": 0.15
+        },
+        "warm": {
+          "init_s": 49.798131,
+          "capture_s": 3.0,
+          "capture_gib": 0.15
+        }
+      },
+      "adaptive_budget": {
+        "safe_cap": 1750,
+        "applied": false
+      }
+    }
+  },
+  "model_benchmark_method": {
+    "model": "/workspace/models/Qwen3-30B-A3B-FP8",
+    "gpu_memory_utilization": 0.8,
+    "warmup": "One untimed generation with the same prompts and decode length at each measured batch size.",
+    "prompts": "A common 40-repeat prompt body with a distinct per-request suffix. Prefix caching disabled.",
+    "request_output_tokens": 64,
+    "call_counter_scope": "Python dispatch in the in-process engine, including eager work and graph capture."
   },
   "compile_cache_keys": {
     "stock_postgrad": {
@@ -106,7 +362,7 @@
       "vllm_env_hash": "22c1fc3869e44602f33f4d3bf44c6b2fc263389f555d21153cd4ff09b7d2e147",
       "vllm_aot_factors": [
         "22c1fc3869e44602f33f4d3bf44c6b2fc263389f555d21153cd4ff09b7d2e147",
-        "4286e94ce2"
+        "00b2de64a6"
       ],
       "passes": [
         "NoOpEliminationPass",
@@ -116,10 +372,10 @@
     },
     "expanded_postgrad": {
       "inductor_uuid": "22fddba0339075370952e43d71c3e05a0af5fc47d1ba9bf288a5a32d89dbc1c1",
-      "vllm_env_hash": "5984a01c795a85b5c791841abba079b1bdbd22ef3429478949f6602afbe019ce",
+      "vllm_env_hash": "434da2837251502319f1a13e3a513abf0aed2ce4334230fb1d170b5db235fe4c",
       "vllm_aot_factors": [
-        "5984a01c795a85b5c791841abba079b1bdbd22ef3429478949f6602afbe019ce",
-        "9aee327adf"
+        "434da2837251502319f1a13e3a513abf0aed2ce4334230fb1d170b5db235fe4c",
+        "76b5bdabcc"
       ],
       "passes": [
         "NoOpEliminationPass",
@@ -132,485 +388,1221 @@
   },
   "kv_offload_handler": {
     "single_layer": {
-      "pattern": "shuffled GPU pages, contiguous CPU pages",
-      "warmups": 3,
-      "measured_iterations": 7,
-      "pages_per_tensor_per_iteration": 256,
       "rows": [
         {
           "page_kib": 32,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 8388608,
           "stock": {
             "d2h": {
-              "median_ms": 0.968598,
-              "gbps": 8.660569,
+              "median_ms": 0.972179,
+              "gbps": 8.628668,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.858655,
-              "gbps": 9.769472,
+              "median_ms": 0.857885,
+              "gbps": 9.778243,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 0.376047,
-              "gbps": 22.307361,
+              "median_ms": 0.392498,
+              "gbps": 21.372385,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.359775,
-              "gbps": 23.31629,
+              "median_ms": 0.363033,
+              "gbps": 23.106995,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 2.575739,
-            "h2d": 2.386648
+            "d2h": 2.476904,
+            "h2d": 2.363103
+          }
+        },
+        {
+          "page_kib": 32,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 8388608,
+          "stock": {
+            "d2h": {
+              "median_ms": 0.964924,
+              "gbps": 8.693545,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 0.876542,
+              "gbps": 9.570113,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 0.869203,
+              "gbps": 9.650915,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 1.022774,
+              "gbps": 8.201821,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.110124,
+            "h2d": 0.857024
           }
         },
         {
           "page_kib": 64,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 16777216,
           "stock": {
             "d2h": {
-              "median_ms": 1.16579,
-              "gbps": 14.39129,
+              "median_ms": 1.174791,
+              "gbps": 14.281025,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 1.067957,
-              "gbps": 15.709638,
+              "median_ms": 1.062475,
+              "gbps": 15.79069,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 0.521631,
-              "gbps": 32.162998,
+              "median_ms": 0.550444,
+              "gbps": 30.479411,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.489153,
-              "gbps": 34.298506,
+              "median_ms": 0.521577,
+              "gbps": 32.166329,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 2.234893,
-            "h2d": 2.183278
+            "d2h": 2.134259,
+            "h2d": 2.037044
+          }
+        },
+        {
+          "page_kib": 64,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 16777216,
+          "stock": {
+            "d2h": {
+              "median_ms": 1.175663,
+              "gbps": 14.270424,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 1.100826,
+              "gbps": 15.240569,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 0.983239,
+              "gbps": 17.06321,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 1.190748,
+              "gbps": 14.089644,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.195704,
+            "h2d": 0.924483
           }
         },
         {
           "page_kib": 128,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 33554432,
           "stock": {
             "d2h": {
-              "median_ms": 1.62484,
-              "gbps": 20.650911,
+              "median_ms": 1.6233,
+              "gbps": 20.670507,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 1.48349,
-              "gbps": 22.61858,
+              "median_ms": 1.50114,
+              "gbps": 22.352631,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 0.829038,
-              "gbps": 40.473927,
+              "median_ms": 0.847313,
+              "gbps": 39.601006,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.81103,
-              "gbps": 41.372607,
+              "median_ms": 0.828736,
+              "gbps": 40.488664,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.95991,
-            "h2d": 1.829143
+            "d2h": 1.915822,
+            "h2d": 1.81136
+          }
+        },
+        {
+          "page_kib": 128,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 33554432,
+          "stock": {
+            "d2h": {
+              "median_ms": 1.635201,
+              "gbps": 20.520062,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 1.551259,
+              "gbps": 21.630447,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 1.326571,
+              "gbps": 25.294105,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 1.650618,
+              "gbps": 20.328401,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.232652,
+            "h2d": 0.939805
           }
         },
         {
           "page_kib": 256,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 67108864,
           "stock": {
             "d2h": {
-              "median_ms": 2.59672,
-              "gbps": 25.843703,
+              "median_ms": 2.608619,
+              "gbps": 25.725823,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 2.335368,
-              "gbps": 28.735887,
+              "median_ms": 2.338444,
+              "gbps": 28.698086,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 1.512409,
-              "gbps": 44.372161,
+              "median_ms": 1.531725,
+              "gbps": 43.812611,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 1.500306,
-              "gbps": 44.730126,
+              "median_ms": 1.53905,
+              "gbps": 43.604092,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.716943,
-            "h2d": 1.556595
+            "d2h": 1.70306,
+            "h2d": 1.519408
+          }
+        },
+        {
+          "page_kib": 256,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 67108864,
+          "stock": {
+            "d2h": {
+              "median_ms": 2.626388,
+              "gbps": 25.551767,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 2.404143,
+              "gbps": 27.913839,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 2.655234,
+              "gbps": 25.274179,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 2.446999,
+              "gbps": 27.424968,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.989136,
+            "h2d": 0.982486
           }
         },
         {
           "page_kib": 512,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 134217728,
           "stock": {
             "d2h": {
-              "median_ms": 4.314919,
-              "gbps": 31.105503,
+              "median_ms": 4.342497,
+              "gbps": 30.907959,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 4.027836,
-              "gbps": 33.32254,
+              "median_ms": 4.010447,
+              "gbps": 33.467022,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 2.802735,
-              "gbps": 47.888123,
+              "median_ms": 2.831255,
+              "gbps": 47.405735,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 2.821193,
-              "gbps": 47.574811,
+              "median_ms": 2.847437,
+              "gbps": 47.136332,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.539539,
-            "h2d": 1.427707
+            "d2h": 1.533771,
+            "h2d": 1.408441
+          }
+        },
+        {
+          "page_kib": 512,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 134217728,
+          "stock": {
+            "d2h": {
+              "median_ms": 4.345649,
+              "gbps": 30.885543,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 4.012576,
+              "gbps": 33.449265,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 4.371767,
+              "gbps": 30.701025,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 4.041112,
+              "gbps": 33.213068,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.994026,
+            "h2d": 0.992939
           }
         },
         {
           "page_kib": 1536,
           "layers": 1,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 402653184,
           "stock": {
             "d2h": {
-              "median_ms": 11.353194,
-              "gbps": 35.466072,
+              "median_ms": 11.260332,
+              "gbps": 35.758555,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 10.170184,
-              "gbps": 39.591534,
+              "median_ms": 10.15736,
+              "gbps": 39.64152,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 11.250319,
-              "gbps": 35.790379,
+              "median_ms": 11.259886,
+              "gbps": 35.759968,
               "hooked": false,
+              "fallback_count": 10,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 10.146311,
-              "gbps": 39.68469,
+              "median_ms": 10.170011,
+              "gbps": 39.592208,
               "hooked": false,
+              "fallback_count": 10,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.009144,
-            "h2d": 1.002353
+            "d2h": 1.00004,
+            "h2d": 0.998756
+          }
+        },
+        {
+          "page_kib": 1536,
+          "layers": 1,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 402653184,
+          "stock": {
+            "d2h": {
+              "median_ms": 11.254148,
+              "gbps": 35.778204,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 10.171656,
+              "gbps": 39.585806,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 11.297344,
+              "gbps": 35.641402,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 10.187065,
+              "gbps": 39.525926,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.996176,
+            "h2d": 0.998487
           }
         }
       ],
       "seed": 42,
+      "warmups": 3,
+      "measured_iterations": 7,
+      "pages_per_tensor_per_iteration": 256,
       "pool_pages_per_tensor": 512
     },
     "48_layers": {
-      "pattern": "shuffled GPU pages, contiguous CPU pages",
-      "warmups": 3,
-      "measured_iterations": 7,
-      "pages_per_tensor_per_iteration": 16,
       "rows": [
         {
           "page_kib": 32,
           "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 25165824,
           "stock": {
             "d2h": {
-              "median_ms": 3.081858,
-              "gbps": 8.165796,
+              "median_ms": 3.085008,
+              "gbps": 8.157459,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 2.829667,
-              "gbps": 8.893563,
+              "median_ms": 3.060082,
+              "gbps": 8.223905,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 1.132373,
-              "gbps": 22.223975,
+              "median_ms": 1.230019,
+              "gbps": 20.459701,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 1.214755,
-              "gbps": 20.716794,
+              "median_ms": 1.352422,
+              "gbps": 18.607968,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 2.721593,
-            "h2d": 2.329414
+            "d2h": 2.508097,
+            "h2d": 2.262668
+          }
+        },
+        {
+          "page_kib": 32,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 25165824,
+          "stock": {
+            "d2h": {
+              "median_ms": 3.097235,
+              "gbps": 8.125254,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 2.984761,
+              "gbps": 8.431436,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 1.359262,
+              "gbps": 18.514335,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 2.143894,
+              "gbps": 11.73837,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 2.278616,
+            "h2d": 1.392215
           }
         },
         {
           "page_kib": 64,
           "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 50331648,
           "stock": {
             "d2h": {
-              "median_ms": 3.801208,
-              "gbps": 13.240961,
+              "median_ms": 3.824441,
+              "gbps": 13.160525,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 3.592347,
-              "gbps": 14.010799,
+              "median_ms": 3.58981,
+              "gbps": 14.0207,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 1.898459,
-              "gbps": 26.511841,
+              "median_ms": 2.002015,
+              "gbps": 25.140498,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 1.807904,
-              "gbps": 27.839781,
+              "median_ms": 1.921014,
+              "gbps": 26.200564,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 2.00226,
-            "h2d": 1.987023
+            "d2h": 1.910296,
+            "h2d": 1.868706
+          }
+        },
+        {
+          "page_kib": 64,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 50331648,
+          "stock": {
+            "d2h": {
+              "median_ms": 3.886152,
+              "gbps": 12.951538,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 3.638135,
+              "gbps": 13.834463,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 2.074087,
+              "gbps": 24.266893,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 2.712262,
+              "gbps": 18.557075,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.873669,
+            "h2d": 1.341366
           }
         },
         {
           "page_kib": 128,
           "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 100663296,
           "stock": {
             "d2h": {
-              "median_ms": 5.221528,
-              "gbps": 19.278513,
+              "median_ms": 5.217369,
+              "gbps": 19.293882,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 4.78412,
-              "gbps": 21.04113,
+              "median_ms": 4.776007,
+              "gbps": 21.076871,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 3.214564,
-              "gbps": 31.314757,
+              "median_ms": 3.292064,
+              "gbps": 30.577562,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 3.046713,
-              "gbps": 33.039968,
+              "median_ms": 3.139764,
+              "gbps": 32.060783,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.624335,
-            "h2d": 1.570256
+            "d2h": 1.584832,
+            "h2d": 1.521136
+          }
+        },
+        {
+          "page_kib": 128,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 100663296,
+          "stock": {
+            "d2h": {
+              "median_ms": 5.27484,
+              "gbps": 19.083669,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 5.007936,
+              "gbps": 20.100757,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 3.07089,
+              "gbps": 32.779845,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 3.288116,
+              "gbps": 30.614275,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.717691,
+            "h2d": 1.523041
           }
         },
         {
           "page_kib": 256,
           "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 201326592,
           "stock": {
             "d2h": {
-              "median_ms": 7.970341,
-              "gbps": 25.259472,
+              "median_ms": 7.993718,
+              "gbps": 25.185602,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 7.274779,
-              "gbps": 27.674601,
+              "median_ms": 7.244284,
+              "gbps": 27.791095,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 6.166799,
-              "gbps": 32.646855,
+              "median_ms": 6.253152,
+              "gbps": 32.196017,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 5.656775,
-              "gbps": 35.590348,
+              "median_ms": 5.741273,
+              "gbps": 35.066542,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.29246,
-            "h2d": 1.286029
+            "d2h": 1.27835,
+            "h2d": 1.261791
+          }
+        },
+        {
+          "page_kib": 256,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 201326592,
+          "stock": {
+            "d2h": {
+              "median_ms": 8.032106,
+              "gbps": 25.065231,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 7.475532,
+              "gbps": 26.931408,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 8.100895,
+              "gbps": 24.852388,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 7.583466,
+              "gbps": 26.548096,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.991508,
+            "h2d": 0.985767
           }
         },
         {
           "page_kib": 512,
           "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
           "bytes_per_transfer": 402653184,
           "stock": {
             "d2h": {
-              "median_ms": 13.164342,
-              "gbps": 30.586654,
+              "median_ms": 13.182035,
+              "gbps": 30.545602,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 12.333464,
-              "gbps": 32.64721,
+              "median_ms": 12.301791,
+              "gbps": 32.731264,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 12.074013,
-              "gbps": 33.348745,
+              "median_ms": 12.174617,
+              "gbps": 33.073172,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 11.014162,
-              "gbps": 36.55777,
+              "median_ms": 11.085168,
+              "gbps": 36.323596,
               "hooked": true,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 1.090304,
-            "h2d": 1.119782
+            "d2h": 1.082747,
+            "h2d": 1.109752
+          }
+        },
+        {
+          "page_kib": 512,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 402653184,
+          "stock": {
+            "d2h": {
+              "median_ms": 13.195349,
+              "gbps": 30.514781,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 12.339362,
+              "gbps": 32.631605,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 13.290977,
+              "gbps": 30.295228,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 12.42226,
+              "gbps": 32.413843,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.992805,
+            "h2d": 0.993327
           }
         },
         {
           "page_kib": 1536,
-          "layers": 1,
-          "bytes_per_transfer": 25165824,
+          "layers": 48,
+          "pattern": "gpu_scat_cpu_contig",
+          "bytes_per_transfer": 1207959552,
           "stock": {
             "d2h": {
-              "median_ms": 0.817583,
-              "gbps": 30.78076,
+              "median_ms": 33.85869,
+              "gbps": 35.6765,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.729825,
-              "gbps": 34.481981,
+              "median_ms": 30.805437,
+              "gbps": 39.212544,
               "hooked": false,
+              "fallback_count": 0,
               "byte_diff": 0
             }
           },
           "patched": {
             "d2h": {
-              "median_ms": 0.835004,
-              "gbps": 30.138558,
+              "median_ms": 33.92224,
+              "gbps": 35.609663,
               "hooked": false,
+              "fallback_count": 10,
               "byte_diff": 0
             },
             "h2d": {
-              "median_ms": 0.747713,
-              "gbps": 33.657052,
+              "median_ms": 30.883588,
+              "gbps": 39.113317,
               "hooked": false,
+              "fallback_count": 10,
               "byte_diff": 0
             }
           },
           "speedup": {
-            "d2h": 0.979136,
-            "h2d": 0.976077
+            "d2h": 0.998127,
+            "h2d": 0.997469
+          }
+        },
+        {
+          "page_kib": 1536,
+          "layers": 48,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 1207959552,
+          "stock": {
+            "d2h": {
+              "median_ms": 33.915361,
+              "gbps": 35.616886,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 30.719151,
+              "gbps": 39.322687,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 33.989812,
+              "gbps": 35.538871,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 30.816204,
+              "gbps": 39.198843,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.99781,
+            "h2d": 0.996851
           }
         }
       ],
       "seed": 42,
+      "warmups": 3,
+      "measured_iterations": 7,
+      "pages_per_tensor_per_iteration": 16,
+      "pool_pages_per_tensor": 32
+    },
+    "96_layers": {
+      "rows": [
+        {
+          "page_kib": 256,
+          "layers": 96,
+          "pattern": "gpu_scat_cpu_contig",
+          "bytes_per_transfer": 402653184,
+          "stock": {
+            "d2h": {
+              "median_ms": 15.755586,
+              "gbps": 25.556217,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 14.348347,
+              "gbps": 28.062688,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 12.765567,
+              "gbps": 31.542131,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 11.987434,
+              "gbps": 33.589607,
+              "hooked": true,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 1.234225,
+            "h2d": 1.196949
+          }
+        },
+        {
+          "page_kib": 256,
+          "layers": 96,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 402653184,
+          "stock": {
+            "d2h": {
+              "median_ms": 15.892451,
+              "gbps": 25.336129,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 14.975592,
+              "gbps": 26.887296,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 16.017361,
+              "gbps": 25.138548,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 15.08146,
+              "gbps": 26.698555,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.992202,
+            "h2d": 0.99298
+          }
+        },
+        {
+          "page_kib": 512,
+          "layers": 96,
+          "pattern": "gpu_scat_cpu_contig",
+          "bytes_per_transfer": 805306368,
+          "stock": {
+            "d2h": {
+              "median_ms": 26.200118,
+              "gbps": 30.736745,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 24.453149,
+              "gbps": 32.932624,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 26.350033,
+              "gbps": 30.561873,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 24.655771,
+              "gbps": 32.661982,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.994311,
+            "h2d": 0.991782
+          }
+        },
+        {
+          "page_kib": 512,
+          "layers": 96,
+          "pattern": "both_scat",
+          "bytes_per_transfer": 805306368,
+          "stock": {
+            "d2h": {
+              "median_ms": 26.198465,
+              "gbps": 30.738685,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 24.482995,
+              "gbps": 32.892477,
+              "hooked": false,
+              "fallback_count": 0,
+              "byte_diff": 0
+            }
+          },
+          "patched": {
+            "d2h": {
+              "median_ms": 26.367926,
+              "gbps": 30.541134,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            },
+            "h2d": {
+              "median_ms": 24.710539,
+              "gbps": 32.589592,
+              "hooked": false,
+              "fallback_count": 10,
+              "byte_diff": 0
+            }
+          },
+          "speedup": {
+            "d2h": 0.993573,
+            "h2d": 0.990792
+          }
+        }
+      ],
+      "seed": 42,
+      "warmups": 3,
+      "measured_iterations": 7,
+      "pages_per_tensor_per_iteration": 16,
       "pool_pages_per_tensor": 32
     }
   },
   "deepgemm_layers": {
-    "timing": "MUSA event time over 100 graph replays, median of 5 rounds",
-    "dtype": "BF16 activations, FP8 E4M3 weights, row-major activation scales, group size 128",
-    "scope": "synthetic square projections at the listed widths, including activation/quantization and the DeepGEMM call",
     "rows": [
       {
         "h": 2048,
         "tokens": 16,
         "n": 2048,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 86.859999,
-        "stock_fused_op_gpu_us": 87.293596,
-        "patched_gpu_us": 43.8728,
-        "speedup_vs_unfused": 1.979814,
-        "speedup_vs_stock_fused_op": 1.989697,
+        "unfused_gpu_us": 87.0224,
+        "stock_fused_op_gpu_us": 87.108402,
+        "patched_gpu_us": 39.782798,
+        "speedup_vs_unfused": 2.187438,
+        "speedup_vs_stock_fused_op": 2.1896,
         "cosine_vs_unfused": 0.999907,
         "cosine_vs_stock_fused_op": 0.999907
       },
@@ -619,11 +1611,11 @@
         "tokens": 16,
         "n": 2048,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 54.291997,
-        "stock_fused_op_gpu_us": 41.624804,
-        "patched_gpu_us": 41.620002,
-        "speedup_vs_unfused": 1.304469,
-        "speedup_vs_stock_fused_op": 1.000115,
+        "unfused_gpu_us": 53.737202,
+        "stock_fused_op_gpu_us": 41.053596,
+        "patched_gpu_us": 41.001201,
+        "speedup_vs_unfused": 1.310625,
+        "speedup_vs_stock_fused_op": 1.001278,
         "cosine_vs_unfused": 0.999913,
         "cosine_vs_stock_fused_op": 0.999939
       },
@@ -632,11 +1624,11 @@
         "tokens": 128,
         "n": 2048,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 96.262398,
-        "stock_fused_op_gpu_us": 96.244001,
-        "patched_gpu_us": 47.209201,
-        "speedup_vs_unfused": 2.03906,
-        "speedup_vs_stock_fused_op": 2.03867,
+        "unfused_gpu_us": 95.782404,
+        "stock_fused_op_gpu_us": 93.266392,
+        "patched_gpu_us": 42.2124,
+        "speedup_vs_unfused": 2.269058,
+        "speedup_vs_stock_fused_op": 2.209455,
         "cosine_vs_unfused": 0.999918,
         "cosine_vs_stock_fused_op": 0.999918
       },
@@ -645,11 +1637,11 @@
         "tokens": 128,
         "n": 2048,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 56.065602,
-        "stock_fused_op_gpu_us": 43.9252,
-        "patched_gpu_us": 41.423998,
-        "speedup_vs_unfused": 1.353457,
-        "speedup_vs_stock_fused_op": 1.06038,
+        "unfused_gpu_us": 56.420803,
+        "stock_fused_op_gpu_us": 43.522801,
+        "patched_gpu_us": 43.449202,
+        "speedup_vs_unfused": 1.298546,
+        "speedup_vs_stock_fused_op": 1.001694,
         "cosine_vs_unfused": 0.999898,
         "cosine_vs_stock_fused_op": 0.999939
       },
@@ -658,11 +1650,11 @@
         "tokens": 16,
         "n": 2560,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 88.133202,
-        "stock_fused_op_gpu_us": 88.292398,
-        "patched_gpu_us": 47.190399,
-        "speedup_vs_unfused": 1.867609,
-        "speedup_vs_stock_fused_op": 1.870982,
+        "unfused_gpu_us": 87.736397,
+        "stock_fused_op_gpu_us": 87.943602,
+        "patched_gpu_us": 43.0656,
+        "speedup_vs_unfused": 2.037273,
+        "speedup_vs_stock_fused_op": 2.042085,
         "cosine_vs_unfused": 0.999884,
         "cosine_vs_stock_fused_op": 0.999884
       },
@@ -671,11 +1663,11 @@
         "tokens": 16,
         "n": 2560,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 56.9204,
-        "stock_fused_op_gpu_us": 42.7984,
-        "patched_gpu_us": 42.5492,
-        "speedup_vs_unfused": 1.337755,
-        "speedup_vs_stock_fused_op": 1.005857,
+        "unfused_gpu_us": 56.505198,
+        "stock_fused_op_gpu_us": 42.660799,
+        "patched_gpu_us": 42.323198,
+        "speedup_vs_unfused": 1.335088,
+        "speedup_vs_stock_fused_op": 1.007977,
         "cosine_vs_unfused": 0.999899,
         "cosine_vs_stock_fused_op": 0.99993
       },
@@ -684,11 +1676,11 @@
         "tokens": 128,
         "n": 2560,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 98.444004,
-        "stock_fused_op_gpu_us": 97.987995,
-        "patched_gpu_us": 53.114796,
-        "speedup_vs_unfused": 1.85342,
-        "speedup_vs_stock_fused_op": 1.844834,
+        "unfused_gpu_us": 97.189999,
+        "stock_fused_op_gpu_us": 97.3944,
+        "patched_gpu_us": 44.0312,
+        "speedup_vs_unfused": 2.207298,
+        "speedup_vs_stock_fused_op": 2.211941,
         "cosine_vs_unfused": 0.999879,
         "cosine_vs_stock_fused_op": 0.999879
       },
@@ -697,11 +1689,11 @@
         "tokens": 128,
         "n": 2560,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 61.185999,
-        "stock_fused_op_gpu_us": 45.323601,
-        "patched_gpu_us": 43.665199,
-        "speedup_vs_unfused": 1.401253,
-        "speedup_vs_stock_fused_op": 1.03798,
+        "unfused_gpu_us": 61.079998,
+        "stock_fused_op_gpu_us": 43.787599,
+        "patched_gpu_us": 43.187599,
+        "speedup_vs_unfused": 1.414295,
+        "speedup_vs_stock_fused_op": 1.013893,
         "cosine_vs_unfused": 0.999893,
         "cosine_vs_stock_fused_op": 0.999934
       },
@@ -710,11 +1702,11 @@
         "tokens": 16,
         "n": 4096,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 97.090797,
-        "stock_fused_op_gpu_us": 50.604401,
-        "patched_gpu_us": 53.934398,
-        "speedup_vs_unfused": 1.800165,
-        "speedup_vs_stock_fused_op": 0.938258,
+        "unfused_gpu_us": 96.950798,
+        "stock_fused_op_gpu_us": 47.527599,
+        "patched_gpu_us": 47.8864,
+        "speedup_vs_unfused": 2.0246,
+        "speedup_vs_stock_fused_op": 0.992507,
         "cosine_vs_unfused": 0.999915,
         "cosine_vs_stock_fused_op": 0.999915
       },
@@ -723,11 +1715,11 @@
         "tokens": 16,
         "n": 4096,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 63.4232,
-        "stock_fused_op_gpu_us": 51.266403,
-        "patched_gpu_us": 50.962,
-        "speedup_vs_unfused": 1.244519,
-        "speedup_vs_stock_fused_op": 1.005973,
+        "unfused_gpu_us": 62.890797,
+        "stock_fused_op_gpu_us": 50.9376,
+        "patched_gpu_us": 50.733199,
+        "speedup_vs_unfused": 1.239638,
+        "speedup_vs_stock_fused_op": 1.004029,
         "cosine_vs_unfused": 0.999898,
         "cosine_vs_stock_fused_op": 0.999938
       },
@@ -736,11 +1728,11 @@
         "tokens": 128,
         "n": 4096,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 114.476805,
-        "stock_fused_op_gpu_us": 58.477602,
-        "patched_gpu_us": 62.876401,
-        "speedup_vs_unfused": 1.820664,
-        "speedup_vs_stock_fused_op": 0.930041,
+        "unfused_gpu_us": 115.7656,
+        "stock_fused_op_gpu_us": 59.365602,
+        "patched_gpu_us": 53.629198,
+        "speedup_vs_unfused": 2.15863,
+        "speedup_vs_stock_fused_op": 1.106964,
         "cosine_vs_unfused": 0.999917,
         "cosine_vs_stock_fused_op": 0.999917
       },
@@ -749,11 +1741,11 @@
         "tokens": 128,
         "n": 4096,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 74.492798,
-        "stock_fused_op_gpu_us": 59.404001,
-        "patched_gpu_us": 59.5152,
-        "speedup_vs_unfused": 1.25166,
-        "speedup_vs_stock_fused_op": 0.998132,
+        "unfused_gpu_us": 74.523997,
+        "stock_fused_op_gpu_us": 59.438,
+        "patched_gpu_us": 58.941598,
+        "speedup_vs_unfused": 1.26437,
+        "speedup_vs_stock_fused_op": 1.008422,
         "cosine_vs_unfused": 0.999898,
         "cosine_vs_stock_fused_op": 0.999934
       },
@@ -762,11 +1754,11 @@
         "tokens": 16,
         "n": 5120,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 105.505199,
-        "stock_fused_op_gpu_us": 103.893194,
-        "patched_gpu_us": 60.824399,
-        "speedup_vs_unfused": 1.734587,
-        "speedup_vs_stock_fused_op": 1.708084,
+        "unfused_gpu_us": 101.936007,
+        "stock_fused_op_gpu_us": 104.217205,
+        "patched_gpu_us": 57.490396,
+        "speedup_vs_unfused": 1.773096,
+        "speedup_vs_stock_fused_op": 1.812776,
         "cosine_vs_unfused": 0.999919,
         "cosine_vs_stock_fused_op": 0.999919
       },
@@ -775,11 +1767,11 @@
         "tokens": 16,
         "n": 5120,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 70.554399,
-        "stock_fused_op_gpu_us": 54.134803,
-        "patched_gpu_us": 54.114799,
-        "speedup_vs_unfused": 1.303791,
-        "speedup_vs_stock_fused_op": 1.00037,
+        "unfused_gpu_us": 68.840399,
+        "stock_fused_op_gpu_us": 54.930401,
+        "patched_gpu_us": 54.788799,
+        "speedup_vs_unfused": 1.256468,
+        "speedup_vs_stock_fused_op": 1.002584,
         "cosine_vs_unfused": 0.999898,
         "cosine_vs_stock_fused_op": 0.999938
       },
@@ -788,11 +1780,11 @@
         "tokens": 128,
         "n": 5120,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 126.068392,
-        "stock_fused_op_gpu_us": 123.4412,
-        "patched_gpu_us": 65.913601,
-        "speedup_vs_unfused": 1.912631,
-        "speedup_vs_stock_fused_op": 1.872773,
+        "unfused_gpu_us": 125.907202,
+        "stock_fused_op_gpu_us": 125.019197,
+        "patched_gpu_us": 60.5056,
+        "speedup_vs_unfused": 2.080918,
+        "speedup_vs_stock_fused_op": 2.066242,
         "cosine_vs_unfused": 0.999916,
         "cosine_vs_stock_fused_op": 0.999916
       },
@@ -801,11 +1793,11 @@
         "tokens": 128,
         "n": 5120,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 82.625999,
-        "stock_fused_op_gpu_us": 64.366798,
-        "patched_gpu_us": 64.292402,
-        "speedup_vs_unfused": 1.28516,
-        "speedup_vs_stock_fused_op": 1.001157,
+        "unfused_gpu_us": 83.172398,
+        "stock_fused_op_gpu_us": 65.761199,
+        "patched_gpu_us": 64.372001,
+        "speedup_vs_unfused": 1.292059,
+        "speedup_vs_stock_fused_op": 1.021581,
         "cosine_vs_unfused": 0.999893,
         "cosine_vs_stock_fused_op": 0.999934
       },
@@ -814,11 +1806,11 @@
         "tokens": 16,
         "n": 7168,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 109.754801,
-        "stock_fused_op_gpu_us": 110.606403,
-        "patched_gpu_us": 66.535196,
-        "speedup_vs_unfused": 1.649575,
-        "speedup_vs_stock_fused_op": 1.662374,
+        "unfused_gpu_us": 112.862797,
+        "stock_fused_op_gpu_us": 109.359608,
+        "patched_gpu_us": 61.173601,
+        "speedup_vs_unfused": 1.844959,
+        "speedup_vs_stock_fused_op": 1.787693,
         "cosine_vs_unfused": 0.999916,
         "cosine_vs_stock_fused_op": 0.999916
       },
@@ -827,11 +1819,11 @@
         "tokens": 16,
         "n": 7168,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 77.095599,
-        "stock_fused_op_gpu_us": 63.996801,
-        "patched_gpu_us": 60.557203,
-        "speedup_vs_unfused": 1.273104,
-        "speedup_vs_stock_fused_op": 1.056799,
+        "unfused_gpu_us": 77.091999,
+        "stock_fused_op_gpu_us": 60.806398,
+        "patched_gpu_us": 60.714798,
+        "speedup_vs_unfused": 1.26974,
+        "speedup_vs_stock_fused_op": 1.001509,
         "cosine_vs_unfused": 0.999885,
         "cosine_vs_stock_fused_op": 0.999919
       },
@@ -840,11 +1832,11 @@
         "tokens": 128,
         "n": 7168,
         "op": "add_rms_deepgemm",
-        "unfused_gpu_us": 139.994001,
-        "stock_fused_op_gpu_us": 140.984001,
-        "patched_gpu_us": 76.811204,
-        "speedup_vs_unfused": 1.822573,
-        "speedup_vs_stock_fused_op": 1.835461,
+        "unfused_gpu_us": 139.930801,
+        "stock_fused_op_gpu_us": 139.205999,
+        "patched_gpu_us": 71.199203,
+        "speedup_vs_unfused": 1.965342,
+        "speedup_vs_stock_fused_op": 1.955162,
         "cosine_vs_unfused": 0.999919,
         "cosine_vs_stock_fused_op": 0.999919
       },
@@ -853,36 +1845,83 @@
         "tokens": 128,
         "n": 7168,
         "op": "silu_deepgemm",
-        "unfused_gpu_us": 90.295601,
-        "stock_fused_op_gpu_us": 72.165604,
-        "patched_gpu_us": 71.8572,
-        "speedup_vs_unfused": 1.256598,
-        "speedup_vs_stock_fused_op": 1.004292,
+        "unfused_gpu_us": 90.291204,
+        "stock_fused_op_gpu_us": 72.5528,
+        "patched_gpu_us": 71.961999,
+        "speedup_vs_unfused": 1.254707,
+        "speedup_vs_stock_fused_op": 1.00821,
         "cosine_vs_unfused": 0.999895,
         "cosine_vs_stock_fused_op": 0.999934
       }
     ],
     "seed": 42,
-    "warmups": "Five eager calls and five graph replays before measurement."
+    "timing": "MUSA events over 100 graph replays, median of 5 rounds, and median of 3 runs for the fused paths",
+    "scope": "Synthetic square BF16 x FP8 projections, group size 128 and row-major scales."
+  },
+  "h4096_add_rms_deepgemm_paired": {
+    "device": 0,
+    "method": "15 paired rounds of 100 graph replays with alternating order and MUSA event timing",
+    "rows": [
+      {
+        "h": 4096,
+        "tokens": 16,
+        "stock_gpu_us": 47.418799,
+        "patched_gpu_us": 46.565204,
+        "speedup": 1.018331
+      },
+      {
+        "h": 4096,
+        "tokens": 128,
+        "stock_gpu_us": 55.8676,
+        "patched_gpu_us": 53.536797,
+        "speedup": 1.043536
+      }
+    ]
+  },
+  "deepgemm_non_row_major_fallback": {
+    "device": 1,
+    "tokens": 128,
+    "h": 2048,
+    "seed": 42,
+    "cosine_vs_validated_row_major": {
+      "add_rms_deepgemm": 0.999915,
+      "residual": 1.0,
+      "silu_deepgemm": 0.999893
+    },
+    "dispatched_to_stock": true
   },
   "mupti_profiler_smoke": {
+    "device": 1,
+    "musa_visible_devices": "0,1",
     "activities": [
       "CPU",
       "PrivateUse1"
     ],
-    "eager_gpu_ms": 0.404162,
+    "eager_gpu_ms": 0.4062,
     "eager_calls": 128,
-    "eager_mean_gpu_us": 3.138141,
+    "eager_mean_gpu_us": 3.15125,
     "eager_findings": [
       "Eager Launch Cliff"
     ],
-    "graph_gpu_ms": 0.344081,
+    "graph_gpu_ms": 0.35836,
     "graph_replays": 128,
     "graph_findings": []
   },
+  "doctor_abi": {
+    "deep_ep": {
+      "status": "stale_musa_abi",
+      "error": "ImportError: libmusart.so.4: cannot open shared object file: No such file or directory",
+      "action": "Rebuild deep_ep for MUSA 5 using patches/0003-mt-deepep-musa52-build.patch, then run with S5000_OPT_ENABLE=1."
+    },
+    "mooncake": {
+      "status": "stale_musa_abi",
+      "error": "ImportError: libmusart.so.4: cannot open shared object file: No such file or directory",
+      "action": "Rebuild mooncake for MUSA 5 using patches/0005-mooncake-musa52-and-ipc.patch, then run with S5000_OPT_ENABLE=1."
+    }
+  },
   "pytest": {
-    "local_cpu": "33 passed, 8 skipped",
-    "musa_visible_devices_0": "47 passed, 1 skipped",
-    "musa_visible_devices_0_1": "48 passed"
+    "local_cpu": "39 passed, 17 skipped",
+    "musa_visible_devices_0": "60 passed, 3 skipped",
+    "musa_visible_devices_0_1": "63 passed"
   }
 }

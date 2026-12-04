@@ -26,7 +26,8 @@ def bench_dist(fn, warmup=10, iters=50):
 
 def main():
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
-    rank = int(os.environ.get("LOCAL_RANK", "0"))
+    local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", str(world_size)))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     if world_size < 2:
         raise SystemExit(f"WORLD_SIZE={world_size}. Launch with torchrun --nproc-per-node=2 or more.")
     try:
@@ -36,10 +37,11 @@ def main():
     except ImportError as exc:
         raise SystemExit(f"WORLD_SIZE={world_size}, but torch_musa is unavailable: {exc}") from None
     gpu_count = torch.musa.device_count()
-    if world_size > gpu_count or not 0 <= rank < gpu_count:
-        raise SystemExit(f"WORLD_SIZE={world_size}, LOCAL_RANK={rank}, visible MUSA GPUs={gpu_count}. "
+    if not 0 <= local_rank < local_world_size <= gpu_count:
+        raise SystemExit(f"WORLD_SIZE={world_size}, LOCAL_WORLD_SIZE={local_world_size}, "
+                         f"LOCAL_RANK={local_rank}, visible MUSA GPUs={gpu_count}. "
                          "Use one process per visible GPU on this node.")
-    torch.musa.set_device(rank)
+    torch.musa.set_device(local_rank)
     dist.init_process_group(backend="mccl")
     rank = dist.get_rank()
 

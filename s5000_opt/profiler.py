@@ -38,7 +38,7 @@ def _summarize(events: list[dict], activities: list[str]) -> dict:
             durations[name].append(elapsed)
             if not graph_replays or event.get("args", {}).get("correlation") in eager_launches:
                 eager[name].append(elapsed)
-        elif category == "gpu_memcpy" and any(label in name.lower() for label in ("ptop", "p2p", "peer", "dtod")):
+        elif category == "gpu_memcpy" and any(label in name.lower() for label in ("ptop", "p2p", "peer")):
             p2p_copies += 1
 
     total_us = sum(sum(samples) for samples in durations.values())
@@ -64,11 +64,13 @@ def _summarize(events: list[dict], activities: list[str]) -> dict:
     names = {name: name.lower() for name in durations}
     silu = [name for name, lower in names.items()
             if any(op in lower for op in ("silu_and_mul_per_block_quant", "silu_and_mul_per_token_group_fp8_quant"))
-            and "s5000" not in lower]
+            and "s5000" not in lower and "moe_fusion" not in lower]
     if silu:
         flag("SwiGLU quantization fallback", silu,
              "Set S5000_OPT_ENABLE=1 and clear S5000_OPT_DISABLE_MOE and S5000_OPT_DISABLE_DEEPGEMM_FUSION.")
-    rms = [name for name, lower in names.items() if "rms_norm" in lower or "rmsnorm" in lower]
+    rms = [name for name, lower in names.items()
+           if ("rms_norm" in lower or "rmsnorm" in lower)
+           and "fp8" not in lower and "quant" not in lower]
     quant = [name for name, lower in names.items() if "per_token_group_quant" in lower]
     if rms and quant:
         flag("Possible unfused RMSNorm and FP8 quantization", rms + quant,

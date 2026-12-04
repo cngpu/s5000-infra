@@ -2,14 +2,14 @@ from pathlib import Path
 import json
 import os
 
-def bench_dist(fn, warmup=10, iters=50):
+def bench_dist(fn, warmup=10, iters=50, *, group=None):
     import torch
     import torch.distributed as dist
 
     for _ in range(warmup):
         fn()
     torch.musa.synchronize()
-    dist.barrier()
+    dist.barrier(group=group)
     s = torch.musa.Event(enable_timing=True)
     e = torch.musa.Event(enable_timing=True)
     s.record()
@@ -19,12 +19,13 @@ def bench_dist(fn, warmup=10, iters=50):
     torch.musa.synchronize()
     ms = s.elapsed_time(e) / iters
     t = torch.tensor([ms], dtype=torch.float32, device="musa")
-    dist.all_reduce(t, op=dist.ReduceOp.MAX)
+    dist.all_reduce(t, op=dist.ReduceOp.MAX, group=group)
     return float(t.item())
 
 def main():
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
-    rank = int(os.environ.get("LOCAL_RANK", "0"))
+    local_world_size = int(os.environ.get("LOCAL_WORLD_SIZE", str(world_size)))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
     if world_size < 2:
         raise SystemExit(f"WORLD_SIZE={world_size}. Launch with torchrun --nproc-per-node=2 or more.")
     try:
@@ -34,18 +35,27 @@ def main():
     except ImportError as exc:
         raise SystemExit(f"WORLD_SIZE={world_size}, but torch_musa is unavailable: {exc}") from None
     gpu_count = torch.musa.device_count()
-    if world_size > gpu_count or not 0 <= rank < gpu_count:
-        raise SystemExit(f"WORLD_SIZE={world_size}, LOCAL_RANK={rank}, visible MUSA GPUs={gpu_count}. "
+    if not 0 <= local_rank < local_world_size <= gpu_count:
+        raise SystemExit(f"WORLD_SIZE={world_size}, LOCAL_WORLD_SIZE={local_world_size}, "
+                         f"LOCAL_RANK={local_rank}, visible MUSA GPUs={gpu_count}. "
                          "Use one process per visible GPU on this node.")
-    torch.musa.set_device(rank)
+    if local_world_size < 2:
+        raise SystemExit(f"LOCAL_WORLD_SIZE={local_world_size}. CAR requires at least two processes per node.")
+    torch.musa.set_device(local_rank)
     from vllm_musa.distributed.device_communicators.musa_jit_custom_all_reduce import MusaJitCustomAllreduce
 
     dist.init_process_group(backend="mccl")
     rank = dist.get_rank()
-    cpu_group = dist.new_group(backend="gloo")
+    # CAR exchanges GPU IPC handles, so both timings must use the same node-local peers.
+    if local_world_size < world_size:
+        gpu_group, _ = dist.new_subgroups(group_size=local_world_size, backend="mccl")
+        cpu_group, _ = dist.new_subgroups(group_size=local_world_size, backend="gloo")
+    else:
+        gpu_group = None
+        cpu_group = dist.new_group(backend="gloo")
 
     # Initialize MusaJitCustomAllreduce (max_size=128MB)
-    car = MusaJitCustomAllreduce(group=cpu_group, device=torch.device(f"musa:{rank}"), max_size=128 * 1024 * 1024)
+    car = MusaJitCustomAllreduce(group=cpu_group, device=torch.device(f"musa:{local_rank}"), max_size=128 * 1024 * 1024)
     assert not car.disabled, "MusaJitCustomAllreduce disabled!"
 
     sizes = [
@@ -66,7 +76,7 @@ def main():
     ]
 
     if rank == 0:
-        print("=== 8xS5000 Crossover Benchmark: MusaJitCustomAllreduce vs MCCL AllReduce (BF16) ===")
+        print(f"=== {local_world_size}xS5000 Crossover Benchmark: MusaJitCustomAllreduce vs MCCL AllReduce (BF16) ===")
         print(f"{'Size':>10s} | {'CAR (us)':>10s} | {'MCCL (us)':>10s} | {'Winner':>8s} | {'Speedup':>8s}")
         print("-" * 58)
 
@@ -75,8 +85,8 @@ def main():
         numel = nbytes // 2
         x = torch.randn(numel, dtype=torch.bfloat16, device="musa")
         iters = 60 if nbytes <= 4 * 1024 * 1024 else 25
-        us_car = bench_dist(lambda: car.custom_all_reduce(x), warmup=10, iters=iters) * 1000.0
-        us_mccl = bench_dist(lambda: dist.all_reduce(x), warmup=10, iters=iters) * 1000.0
+        us_car = bench_dist(lambda: car.custom_all_reduce(x), warmup=10, iters=iters, group=gpu_group) * 1000.0
+        us_mccl = bench_dist(lambda: dist.all_reduce(x, group=gpu_group), warmup=10, iters=iters, group=gpu_group) * 1000.0
         winner = "CAR" if us_car < us_mccl else "MCCL"
         ratio = max(us_car, us_mccl) / min(us_car, us_mccl)
         if rank == 0:

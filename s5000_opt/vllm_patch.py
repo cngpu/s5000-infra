@@ -120,7 +120,7 @@ def _hook_postgrad_pass_manager(platform) -> None:
 
     # The outer vLLM and AOT caches can load before Inductor checks the pass UUID.
     envs.environment_variables["S5000_OPT_POSTGRAD_CACHE_VERSION"] = (
-        lambda: "1" if _postgrad_fusion_enabled() else "off"
+        lambda: "2" if _postgrad_fusion_enabled() else "off"
     )
     envs.environment_variables.setdefault(
         "VLLM_MUSA_DEEPGEMM_ROW_MAJOR_ACT_SCALES",
@@ -339,6 +339,22 @@ def install_ar_rms_val_patch(verbose: bool = False) -> bool:
     return True
 
 
+def _is_contiguous_ids(ids) -> bool:
+    return len(ids) <= 1 or bool(((ids[1:] - ids[:-1]) == 1).all())
+
+
+def _kv_rows_match(tensors, page_bytes: int) -> bool:
+    row_strides = set()
+    for t in tensors:
+        if t.ndim != 2 or t.stride(1) != 1 or t.shape[1] * t.element_size() != page_bytes:
+            return False
+        stride = t.stride(0) * t.element_size()
+        if t.data_ptr() % 16 or stride % 16:
+            return False
+        row_strides.add(stride)
+    return len(row_strides) == 1
+
+
 def install_kv_offload_patch(verbose: bool = False) -> bool:
     """Patch vLLM V1 CPU<->GPU SingleDirectionOffloadingHandler to use Track 2 musa_kvcacheio."""
     global _KV_HOOK_INSTALLED, _DUMMY_I64
@@ -366,26 +382,43 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
     _orig_shutdown = gw.SingleDirectionOffloadingHandler.shutdown
 
     def _musa_kvcacheio_transfer_async(self, job_id: int, transfer_spec) -> bool:
+        tensors = (*self.src_tensors, *self.dst_tensors)
+        device = next((t.device for t in tensors if t.device.type == "musa"), None)
+        is_musa = current_platform.is_musa()
+        strided = is_musa and any(t.ndim == 2 and t.stride(1) != 1 for t in tensors)
+
+        def clean_pool(pool) -> None:
+            pool[:] = [item for item in pool if item.device == device]
+
+        def fallback() -> bool:
+            if strided:
+                raise ValueError("Non-unit KV column strides require matching 1:1 logical pages")
+            _CALL_COUNTS["kv_offload_fallbacks"] += 1
+            if device is None:
+                return _orig_transfer_async(self, job_id, transfer_spec)
+            with torch.musa.device(device):
+                clean_pool(self._stream_pool)
+                clean_pool(self._event_pool)
+                return _orig_transfer_async(self, job_id, transfer_spec)
+
         if (
-            not current_platform.is_musa()
+            device is None
+            or not is_musa
             or self.src_block_size_factor != 1
             or self.dst_block_size_factor != 1
         ):
-            _CALL_COUNTS["kv_offload_fallbacks"] += 1
-            return _orig_transfer_async(self, job_id, transfer_spec)
+            return fallback()
 
         src_spec, dst_spec = transfer_spec
         if not (
             isinstance(src_spec, BlockIDsLoadStoreSpec)
             and isinstance(dst_spec, BlockIDsLoadStoreSpec)
         ):
-            _CALL_COUNTS["kv_offload_fallbacks"] += 1
-            return _orig_transfer_async(self, job_id, transfer_spec)
+            return fallback()
 
         gpu_spec = src_spec if self.gpu_to_cpu else dst_spec
         if not isinstance(gpu_spec, GPULoadStoreSpec):
-            _CALL_COUNTS["kv_offload_fallbacks"] += 1
-            return _orig_transfer_async(self, job_id, transfer_spec)
+            return fallback()
 
         src_blocks = src_spec.block_ids
         dst_blocks = dst_spec.block_ids
@@ -398,8 +431,7 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
             or len(src_blocks) != total_group_blocks
             or len(group_sizes) != len(self.kv_cache_groups_data_refs)
         ):
-            _CALL_COUNTS["kv_offload_fallbacks"] += 1
-            return _orig_transfer_async(self, job_id, transfer_spec)
+            return fallback()
 
         plan = []
         offset = 0
@@ -410,39 +442,47 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
             if group_size == 0:
                 continue
             if not group_data_refs:
-                _CALL_COUNTS["kv_offload_fallbacks"] += 1
-                return _orig_transfer_async(self, job_id, transfer_spec)
+                return fallback()
             g_src = src_blocks[offset : offset + group_size]
             g_dst = dst_blocks[offset : offset + group_size]
             offset += group_size
             src_ts = [self.src_tensors[ref.tensor_idx] for ref in group_data_refs]
             dst_ts = [self.dst_tensors[ref.tensor_idx] for ref in group_data_refs]
             page_bytes = group_data_refs[0].page_size_bytes
-            # Guard physical row byte width == logical ref.page_size_bytes so hybrid/padded
-            # KV cache groups never over-copy trailing padding bytes.
-            if (
-                page_bytes < 16
-                or page_bytes > 512 * 1024
-                or (page_bytes % 16) != 0
-                or any(ref.page_size_bytes != page_bytes for ref in group_data_refs)
-                or any(t.ndim != 2 or t.shape[1] * t.element_size() != page_bytes for t in src_ts)
-                or any(t.ndim != 2 or t.shape[1] * t.element_size() != page_bytes for t in dst_ts)
-                or any(t.stride(0) != src_ts[0].stride(0) for t in src_ts)
-                or any(t.stride(0) != dst_ts[0].stride(0) for t in dst_ts)
-            ):
-                _CALL_COUNTS["kv_offload_fallbacks"] += 1
-                return _orig_transfer_async(self, job_id, transfer_spec)
+            mode = "staged"
+            if strided:
+                # The stock DMA path also treats each page as contiguous bytes.
+                if any(ref.page_size_bytes != page_bytes for ref in group_data_refs) or any(
+                    t.ndim != 2 or t.shape[1] * t.element_size() != page_bytes for t in (*src_ts, *dst_ts)
+                ):
+                    return fallback()
+                mode = "strided"
+            else:
+                if (
+                    page_bytes < 16
+                    or page_bytes > 512 * 1024
+                    or page_bytes % 16
+                    or any(ref.page_size_bytes != page_bytes for ref in group_data_refs)
+                ):
+                    return fallback()
+                if len(src_ts) == 1 and _is_contiguous_ids(g_src) and _is_contiguous_ids(g_dst):
+                    mode = "coalesced"
+                elif page_bytes >= 256 * 1024:
+                    host_ids = g_dst if self.gpu_to_cpu else g_src
+                    if not _is_contiguous_ids(host_ids) or len(src_ts) * page_bytes > 32 * 1024 * 1024:
+                        return fallback()
+                if not _kv_rows_match(src_ts, page_bytes) or not _kv_rows_match(dst_ts, page_bytes):
+                    return fallback()
+
             num_transfer_bytes += group_size * len(group_data_refs) * page_bytes
-            plan.append((src_ts, dst_ts, g_src, g_dst))
+            plan.append((src_ts, dst_ts, g_src, g_dst, mode))
 
-        if offset != total_group_blocks or num_transfer_bytes < 64 * 1024:
-            _CALL_COUNTS["kv_offload_fallbacks"] += 1
-            return _orig_transfer_async(self, job_id, transfer_spec)
+        if offset != total_group_blocks or (not strided and num_transfer_bytes < 64 * 1024):
+            return fallback()
 
-        gpu_ref_tensor = self.src_tensors[0] if self.gpu_to_cpu else self.dst_tensors[0]
-        dev_idx = gpu_ref_tensor.device.index or 0
-
-        with torch.musa.device(dev_idx):
+        with torch.musa.device(device):
+            clean_pool(self._stream_pool)
+            clean_pool(self._event_pool)
             stream = (
                 self._stream_pool.pop() if self._stream_pool else current_platform.Stream()
             )
@@ -463,22 +503,28 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
                 stream.wait_event(self._transfers[-1].end_event)
 
             staging_pool = getattr(self, "_s5000_staging_pool", None)
-            if staging_pool is None:
-                staging_pool = StagingPool(device=dev_idx)
+            if staging_pool is None and any(mode == "staged" for *_, mode in plan):
+                staging_pool = StagingPool(device=device)
                 self._s5000_staging_pool = staging_pool
 
             with current_platform.stream(stream):
                 start_event.record(stream)
-                for src_ts, dst_ts, g_src, g_dst in plan:
-                    transfer_kv_pages(
-                        src_ts,
-                        dst_ts,
-                        g_src,
-                        g_dst,
-                        mode="staged",
-                        stream=stream,
-                        staging_pool=staging_pool,
-                    )
+                for src_ts, dst_ts, g_src, g_dst, mode in plan:
+                    if mode == "strided":
+                        page_pairs = list(zip(g_src.tolist(), g_dst.tolist()))
+                        for src, dst in zip(src_ts, dst_ts):
+                            for src_id, dst_id in page_pairs:
+                                dst[dst_id].copy_(src[src_id], non_blocking=True)
+                    else:
+                        transfer_kv_pages(
+                            src_ts,
+                            dst_ts,
+                            g_src,
+                            g_dst,
+                            mode=mode,
+                            stream=stream,
+                            staging_pool=staging_pool,
+                        )
                 end_event.record(stream)
 
         # Recycle descriptor tuple from _buffer_pool if present so _buffer_pool stays <= 1 entry.
@@ -501,8 +547,11 @@ def install_kv_offload_patch(verbose: bool = False) -> bool:
             )
         )
 
-        _CALL_COUNTS["kv_offload_d2h" if self.gpu_to_cpu else "kv_offload_h2d"] += 1
-        _CALL_COUNTS["kv_offload_bytes"] += num_transfer_bytes
+        if strided:
+            _CALL_COUNTS["kv_offload_fallbacks"] += 1
+        else:
+            _CALL_COUNTS["kv_offload_d2h" if self.gpu_to_cpu else "kv_offload_h2d"] += 1
+            _CALL_COUNTS["kv_offload_bytes"] += num_transfer_bytes
         return True
 
     def _musa_kvcacheio_shutdown(self):
@@ -527,10 +576,7 @@ def _install_deepgemm_op_hooks() -> bool:
     global _DEEPGEMM_OP_HOOKS_INSTALLED
     if _DEEPGEMM_OP_HOOKS_INSTALLED:
         return True
-    if (
-        os.environ.get("S5000_OPT_DISABLE_DEEPGEMM_FUSION") == "1"
-        or os.environ.get("S5000_OPT_DISABLE_MOE") == "1"
-    ):
+    if not _postgrad_fusion_enabled():
         return False
 
     try:
@@ -560,9 +606,15 @@ def _install_deepgemm_op_hooks() -> bool:
             if (
                 input.device.type == "musa"
                 and group_size == 128
+                and not use_deep_gemm_e8m0
+                and vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
                 and input.ndim == 2
                 and input.shape[-1] % 128 == 0
+                and weight.ndim == 2
+                and weight.shape[-1] == input.shape[-1]
                 and residual.shape == input.shape
+                and residual.device == input.device
+                and norm_weight.device == input.device
                 and norm_weight.ndim == 1
                 and norm_weight.shape[0] == input.shape[-1]
                 and input.dtype == torch.bfloat16
@@ -576,34 +628,20 @@ def _install_deepgemm_op_hooks() -> bool:
                 and norm_weight.data_ptr() % 16 == 0
                 and _ensure_prewarmed()
             ):
-                row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
-                _CALL_COUNTS["add_rms_deepgemm"] += 1
-                # Schema `vllm::musa_fused_add_rms_deepgemm_fp8_op` is pure-functional (no `(a!)` on residual),
-                # so clone `residual` before in-place update inside `fused_add_rmsnorm_fp8_group_quant`.
-                residual_out = residual.clone()
-                q_in, s_in, residual_out = fused_add_rmsnorm_fp8_group_quant(
-                    input,
-                    residual_out,
-                    norm_weight,
-                    eps=epsilon,
-                    quant_eps=1e-10,
-                    is_scale_transposed=not row_major_scales,
-                    scale_ue8m0=use_deep_gemm_e8m0,
-                )
-                if not row_major_scales:
-                    s_in = s_in.t()
-                output = torch.empty(
-                    (q_in.shape[0], weight.shape[0]),
-                    dtype=torch.bfloat16,
-                    device=q_in.device,
-                )
-                vdg.fp8_gemm_nt(
-                    (q_in, s_in),
-                    (weight, weight_scale),
-                    output,
-                    is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
-                )
-                return output, residual_out
+                # The custom op returns the updated residual without mutating its input.
+                residual_out = torch.empty_like(residual)
+                if residual_out.data_ptr() % 16 == 0:
+                    q_in, s_in, residual_out = fused_add_rmsnorm_fp8_group_quant(
+                        input, residual, norm_weight, eps=epsilon, residual_out=residual_out,
+                    )
+                    output = torch.empty(
+                        (input.shape[0], weight.shape[0]), dtype=torch.bfloat16, device=input.device,
+                    )
+                    vdg.fp8_gemm_nt(
+                        (q_in, s_in), (weight, weight_scale), output, is_deep_gemm_e8m0_used=False,
+                    )
+                    _CALL_COUNTS["add_rms_deepgemm"] += 1
+                    return output, residual_out
             return _orig_add_rms_dg(
                 input,
                 residual,
@@ -626,26 +664,23 @@ def _install_deepgemm_op_hooks() -> bool:
             if (
                 input.device.type == "musa"
                 and group_size == 128
+                and not use_deep_gemm_e8m0
+                and vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
                 and input.ndim == 2
                 and input.shape[-1] % 256 == 0
+                and weight.ndim == 2
                 and hidden_size == weight.shape[-1]
                 and input.dtype == torch.bfloat16
                 and input.is_contiguous()
                 and input.data_ptr() % 16 == 0
                 and _ensure_prewarmed()
             ):
-                row_major_scales = vdg._use_row_major_activation_scales(use_deep_gemm_e8m0)
                 _CALL_COUNTS["silu_deepgemm"] += 1
                 q_in, s_in = fused_silu_mul_fp8_block_quant(
                     input,
                     group_size=128,
                     eps=1e-10,
-                    is_scale_transposed=not row_major_scales,
-                    scale_ue8m0=use_deep_gemm_e8m0,
-                    narrow_silu_mul=not row_major_scales,
                 )
-                if not row_major_scales:
-                    s_in = s_in.t()
                 output = torch.empty(
                     (q_in.shape[0], weight.shape[0]),
                     dtype=torch.bfloat16,
@@ -655,7 +690,7 @@ def _install_deepgemm_op_hooks() -> bool:
                     (q_in, s_in),
                     (weight, weight_scale),
                     output,
-                    is_deep_gemm_e8m0_used=use_deep_gemm_e8m0,
+                    is_deep_gemm_e8m0_used=False,
                 )
                 return output
             return _orig_silu_dg(input, weight, weight_scale, group_size, use_deep_gemm_e8m0)
@@ -668,7 +703,7 @@ def _install_deepgemm_op_hooks() -> bool:
             with warnings.catch_warnings():
                 warnings.filterwarnings(
                     "ignore",
-                    message=".*Overriding a previously registered kernel.*",
+                    message=r"(?s).*Overriding a previously registered kernel.*",
                     category=UserWarning,
                 )
                 vllm_lib.impl(
@@ -780,6 +815,7 @@ def install(verbose: bool = False) -> bool:
                 input.device.type == "musa"
                 and input.ndim == 2
                 and input.is_contiguous()
+                and input.data_ptr() % 16 == 0
                 and input.dtype in (torch.bfloat16, torch.float16)
                 and quant_dtype == torch.float8_e4m3fn
                 and group_size == 128
@@ -827,13 +863,17 @@ def install(verbose: bool = False) -> bool:
                 input.device.type == "musa"
                 and input.ndim == 2
                 and input.is_contiguous()
+                and input.data_ptr() % 16 == 0
                 and input.dtype in (torch.bfloat16, torch.float16)
                 and clamp_limit is None
                 and group_size == 128
                 and alpha == 1.0
                 and beta == 0.0
                 and input.shape[-1] % 256 == 0
-                and (output is None or (output.is_contiguous() and output.dtype == torch.float8_e4m3fn))
+                and (output is None or (
+                    output.is_contiguous() and output.dtype == torch.float8_e4m3fn
+                    and output.device == input.device and output.data_ptr() % 16 == 0
+                ))
                 and _ensure_prewarmed()
             ):
                 _CALL_COUNTS["silu_colmajor"] += 1
@@ -888,6 +928,9 @@ def install(verbose: bool = False) -> bool:
                             and input_tensor.shape[0] <= 256
                             and input_tensor.is_contiguous()
                             and output.is_contiguous()
+                            and input_tensor.data_ptr() % 16 == 0
+                            and output.data_ptr() % 16 == 0
+                            and output.device == input_tensor.device
                             and input_tensor.dtype in (torch.bfloat16, torch.float16)
                             and output.dtype == torch.float8_e4m3fn
                             and group_size == 128
@@ -921,6 +964,9 @@ def install(verbose: bool = False) -> bool:
                     x.device.type == "musa"
                     and x.is_contiguous()
                     and out.is_contiguous()
+                    and x.data_ptr() % 16 == 0
+                    and out.data_ptr() % 16 == 0
+                    and out.device == x.device
                     and x.dtype in (torch.bfloat16, torch.float16)
                     and x.dim() == 3
                     and out.dim() == 2

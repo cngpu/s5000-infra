@@ -50,7 +50,8 @@ template <
 __global__ __launch_bounds__(NUM_WARPS * 32)
 void fused_rmsnorm_fp8_g128_reg_kernel(
     const T* __restrict__ input,
-    T* __restrict__ residual,
+    const T* residual,
+    T* residual_out,
     const T* __restrict__ weight,
     __mt_fp8_e4m3* __restrict__ out_q,
     float* __restrict__ out_s,
@@ -73,7 +74,8 @@ void fused_rmsnorm_fp8_g128_reg_kernel(
 
   const int64_t row_off = static_cast<int64_t>(token) * HIDDEN_SIZE;
   const T* x_row = input + row_off;
-  T* res_row = HAS_RESIDUAL ? (residual + row_off) : nullptr;
+  const T* res_row = HAS_RESIDUAL ? (residual + row_off) : nullptr;
+  T* res_out_row = HAS_RESIDUAL ? (residual_out + row_off) : nullptr;
   __mt_fp8_e4m3* q_row = out_q + row_off;
   T* bf16_row = WRITE_BF16_OUT ? (out_bf16 + row_off) : nullptr;
 
@@ -108,7 +110,7 @@ void fused_rmsnorm_fp8_g128_reg_kernel(
         local_sq = fmaf(sum_v, sum_v, local_sq);
       }
       Pack8<T> new_res = pack8_from_float<T>(h_reg[g_it]);
-      st_global_b128(res_row + col, new_res.v);
+      st_global_b128(res_out_row + col, new_res.v);
     } else {
 #pragma unroll
       for (int i = 0; i < ELEMS; ++i) {
@@ -178,7 +180,8 @@ template <
 __global__ __launch_bounds__(256)
 void fused_rmsnorm_fp8_g128_generic_kernel(
     const T* __restrict__ input,
-    T* __restrict__ residual,
+    const T* residual,
+    T* residual_out,
     const T* __restrict__ weight,
     __mt_fp8_e4m3* __restrict__ out_q,
     float* __restrict__ out_s,
@@ -202,7 +205,8 @@ void fused_rmsnorm_fp8_g128_generic_kernel(
 
   const int64_t row_off = static_cast<int64_t>(token) * hidden_size;
   const T* x_row = input + row_off;
-  T* res_row = HAS_RESIDUAL ? (residual + row_off) : nullptr;
+  const T* res_row = HAS_RESIDUAL ? (residual + row_off) : nullptr;
+  T* res_out_row = HAS_RESIDUAL ? (residual_out + row_off) : nullptr;
   __mt_fp8_e4m3* q_row = out_q + row_off;
   T* bf16_row = WRITE_BF16_OUT ? (out_bf16 + row_off) : nullptr;
 
@@ -225,7 +229,7 @@ void fused_rmsnorm_fp8_g128_generic_kernel(
         local_sq = fmaf(hf[i], hf[i], local_sq);
       }
       Pack8<T> new_res = pack8_from_float<T>(hf);
-      st_global_b128(res_row + col, new_res.v);
+      st_global_b128(res_out_row + col, new_res.v);
     } else {
 #pragma unroll
       for (int i = 0; i < ELEMS; ++i) {
@@ -240,7 +244,7 @@ void fused_rmsnorm_fp8_g128_generic_kernel(
   for (int group_idx = subwarp_id; group_idx < num_groups; group_idx += NUM_SUBWARPS) {
     const int col = group_idx * GROUP_SIZE + lane * ELEMS;
     Pack8<T> h_pack, w_pack;
-    h_pack.v = ld_global_b128_cached((HAS_RESIDUAL ? res_row : x_row) + col);
+    h_pack.v = ld_global_b128_cached((HAS_RESIDUAL ? res_out_row : x_row) + col);
     w_pack.v = ld_global_b128_cached(weight + col);
     float hf[ELEMS], wf[ELEMS], y[ELEMS];
     unpack8_to_float(h_pack, hf);
@@ -281,7 +285,8 @@ void fused_rmsnorm_fp8_g128_generic_kernel(
 template <typename T, bool HAS_RESIDUAL, bool WRITE_BF16_OUT, bool TRANSPOSED_SCALE, bool SCALE_UE8M0>
 void launch_rmsnorm_fp8_g128(
     const T* input_ptr,
-    T* res_ptr,
+    const T* res_ptr,
+    T* res_out_ptr,
     const T* weight_ptr,
     __mt_fp8_e4m3* out_q_ptr,
     float* out_s_ptr,
@@ -295,31 +300,31 @@ void launch_rmsnorm_fp8_g128(
   if (hidden_size == 2048) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 2048, 8, 1, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(256), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else if (hidden_size == 4096) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 4096, 16, 1, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(512), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else if (hidden_size == 7168) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 7168, 14, 2, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(448), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else if (hidden_size == 1024) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 1024, 4, 1, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(128), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else if (hidden_size == 3072) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 3072, 12, 1, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(384), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else if (hidden_size == 5120) {
     fused_rmsnorm_fp8_g128_reg_kernel<T, 5120, 10, 2, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(320), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, eps, quant_eps);
   } else {
     fused_rmsnorm_fp8_g128_generic_kernel<T, HAS_RESIDUAL, WRITE_BF16_OUT, TRANSPOSED_SCALE, SCALE_UE8M0>
         <<<grid, dim3(256), 0, stream>>>(
-            input_ptr, res_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, hidden_size, eps, quant_eps);
+            input_ptr, res_ptr, res_out_ptr, weight_ptr, out_q_ptr, out_s_ptr, out_bf16_ptr, num_tokens, hidden_size, eps, quant_eps);
   }
   check_musa_last_error("fused_rmsnorm_fp8_g128");
 }
@@ -327,6 +332,7 @@ void launch_rmsnorm_fp8_g128(
 void fused_rmsnorm_fp8_group_quant_entry(
     tvm::ffi::TensorView input,
     tvm::ffi::TensorView residual,
+    tvm::ffi::TensorView residual_out,
     tvm::ffi::TensorView weight,
     tvm::ffi::TensorView out_q,
     tvm::ffi::TensorView out_s,
@@ -363,6 +369,15 @@ void fused_rmsnorm_fp8_group_quant_entry(
   }
   if (has_residual) {
     MF_CHECK_MUSA_CONTIGUOUS(residual);
+    MF_CHECK_MUSA_CONTIGUOUS(residual_out);
+    TVM_FFI_ICHECK_EQ(residual_out.ndim(), 2);
+    TVM_FFI_ICHECK_EQ(residual_out.size(0), num_tokens);
+    TVM_FFI_ICHECK_EQ(residual_out.size(1), hidden_size);
+    TVM_FFI_ICHECK_EQ(residual_out.device().device_id, input.device().device_id);
+    TVM_FFI_ICHECK_EQ(residual_out.dtype().code, input.dtype().code);
+    TVM_FFI_ICHECK_EQ(residual_out.dtype().bits, input.dtype().bits);
+    TVM_FFI_ICHECK_EQ(residual_out.dtype().lanes, input.dtype().lanes);
+    TVM_FFI_ICHECK_EQ(reinterpret_cast<uintptr_t>(residual_out.data_ptr()) % 16, 0);
     TVM_FFI_ICHECK_EQ(residual.size(0), num_tokens);
     TVM_FFI_ICHECK_EQ(residual.size(1), hidden_size);
   }
@@ -388,7 +403,8 @@ void fused_rmsnorm_fp8_group_quant_entry(
   auto dispatch_all = [&](auto type_tag) {
     using T = decltype(type_tag);
     const T* in_ptr = static_cast<const T*>(input.data_ptr());
-    T* res_ptr = has_residual ? static_cast<T*>(residual.data_ptr()) : nullptr;
+    const T* res_ptr = has_residual ? static_cast<const T*>(residual.data_ptr()) : nullptr;
+    T* res_out_ptr = has_residual ? static_cast<T*>(residual_out.data_ptr()) : nullptr;
     const T* w_ptr = static_cast<const T*>(weight.data_ptr());
     T* bf16_ptr = write_bf16_out ? static_cast<T*>(out_bf16.data_ptr()) : nullptr;
 
@@ -397,16 +413,16 @@ void fused_rmsnorm_fp8_group_quant_entry(
       constexpr bool WB = decltype(wb_tag)::value;
       if (!is_scale_transposed && !scale_ue8m0) {
         launch_rmsnorm_fp8_g128<T, HR, WB, false, false>(
-            in_ptr, res_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
+            in_ptr, res_ptr, res_out_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
       } else if (is_scale_transposed && !scale_ue8m0) {
         launch_rmsnorm_fp8_g128<T, HR, WB, true, false>(
-            in_ptr, res_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
+            in_ptr, res_ptr, res_out_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
       } else if (!is_scale_transposed && scale_ue8m0) {
         launch_rmsnorm_fp8_g128<T, HR, WB, false, true>(
-            in_ptr, res_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
+            in_ptr, res_ptr, res_out_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
       } else {
         launch_rmsnorm_fp8_g128<T, HR, WB, true, true>(
-            in_ptr, res_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
+            in_ptr, res_ptr, res_out_ptr, w_ptr, out_q_ptr, out_s_ptr, bf16_ptr, num_tokens, hidden_size, eps_f, qeps_f, stream);
       }
     };
 

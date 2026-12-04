@@ -57,6 +57,13 @@ def _abi_probe(package: str, module: str, patch: str) -> dict:
     return {"status": "missing" if missing else "error", "error": error}
 
 
+def _deepep_status(repo_root: Path) -> dict:
+    deepep = repo_root / "third_party" / "MT-DeepEP"
+    if (deepep / "deep_ep").is_dir() and any(p.is_file() for p in deepep.glob("deep_ep_cpp*.so")):
+        return {"status": "ready_via_s5000_opt", "action": "Set S5000_OPT_ENABLE=1 to load the repo-local MT-DeepEP build."}
+    return _abi_probe("deep_ep", "deep_ep", "patches/0003-mt-deepep-musa52-build.patch")
+
+
 def _driver_attributes(driver, bus_id: str | None) -> dict:
     attrs = dict.fromkeys(_DRIVER_ATTRIBUTES)
     if driver is None or bus_id is None:
@@ -201,8 +208,8 @@ def run_doctor() -> dict:
             "rocev2_ports": _roce_ports(),
         },
         "abi": {
-            "deep_ep": _abi_probe("deep_ep", "deep_ep", "patches/0003"),
-            "mooncake": _abi_probe("mooncake", "mooncake.store", "patches/0005"),
+            "deep_ep": _deepep_status(Path(__file__).resolve().parents[1]),
+            "mooncake": _abi_probe("mooncake", "mooncake.engine", "patches/0005-mooncake-musa52-and-ipc.patch"),
         },
         "jit_cache": _jit_cache(),
         "cookbook": dict(_COOKBOOK),

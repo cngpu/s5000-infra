@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,7 +33,20 @@ def main(argv: list[str] | None = None) -> int:
     script = Path(args.script[1])
     if not script.is_file():
         profile.error(f"script is not a file: {script}")
-    output = args.json_out.resolve() if args.json_out else None
+    output = None
+    if args.json_out:
+        try:
+            output = args.json_out.resolve()
+            output.parent.mkdir(parents=True, exist_ok=True)
+            if output.exists():
+                if not output.is_file():
+                    profile.error(f"profile output is not a regular file: {output}")
+                os.close(os.open(output, os.O_WRONLY))
+            else:
+                with tempfile.TemporaryFile(dir=output.parent):
+                    pass
+        except (OSError, RuntimeError) as exc:
+            profile.error(f"cannot write profile output: {exc}")
     from .profiler import format_profile, profile_script
 
     report = profile_script(str(script), args.script[2:])

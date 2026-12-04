@@ -24,6 +24,7 @@ def main():
         load_format="dummy",
         tensor_parallel_size=args.tp,
         enable_expert_parallel=ep,
+        enable_prefix_caching=False,
         max_model_len=4096,
         gpu_memory_utilization=0.80,
         trust_remote_code=True,
@@ -35,9 +36,10 @@ def main():
     sp = SamplingParams(temperature=0.0, max_tokens=16, ignore_eos=True)
     llm.generate(["Hello world " * 64], sp)
 
+    prompt = "The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40
     results = []
     for bs in [1, 8, 32, 64]:
-        prompts = ["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * bs
+        prompts = [f"{prompt} Request {i:04d}." for i in range(bs)]
         sp = SamplingParams(temperature=0.0, max_tokens=64, ignore_eos=True)
         torch.musa.synchronize()
         t_s = time.perf_counter()
@@ -54,7 +56,7 @@ def main():
     # Profile BS=1 and BS=32
     print("=== Profiling BS=32 with MUPTI ===")
     llm.start_profile()
-    prompts = ["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * 32
+    prompts = [f"{prompt} Request {i:04d}." for i in range(32)]
     llm.generate(prompts, SamplingParams(temperature=0.0, max_tokens=16, ignore_eos=True))
     llm.stop_profile()
 

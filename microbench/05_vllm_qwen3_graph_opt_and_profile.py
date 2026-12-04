@@ -38,6 +38,7 @@ def main():
         load_format="dummy",
         tensor_parallel_size=args.tp,
         enable_expert_parallel=ep,
+        enable_prefix_caching=False,
         max_model_len=4096,
         gpu_memory_utilization=0.80,
         trust_remote_code=True,
@@ -51,9 +52,10 @@ def main():
     sp = SamplingParams(temperature=0.0, max_tokens=16, ignore_eos=True)
     llm.generate(["Hello world " * 64], sp)
 
+    prompt = "The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40
     results = {"init_s": round(init_s, 2), "capture_sizes": capture_sizes, "benchmarks": []}
     for bs in [1, 8, 32, 64]:
-        prompts = ["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * bs
+        prompts = [f"{prompt} Request {i:04d}." for i in range(bs)]
         sp = SamplingParams(temperature=0.0, max_tokens=64, ignore_eos=True)
         torch.musa.synchronize()
         t_s = time.perf_counter()
@@ -70,11 +72,11 @@ def main():
     # Capture MUPTI profile for BS=8 and BS=64 (short 8-token decode)
     print("=== Capturing MUPTI Profile (BS=8 & BS=64) ===")
     llm.start_profile(profile_prefix="bs8_opt")
-    llm.generate(["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * 8, SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
+    llm.generate([f"{prompt} Request {i:04d}." for i in range(8)], SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
     llm.stop_profile()
 
     llm.start_profile(profile_prefix="bs64_opt")
-    llm.generate(["The architecture of modern GPUs involves tensor cores and memory hierarchy. " * 40] * 64, SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
+    llm.generate([f"{prompt} Request {i:04d}." for i in range(64)], SamplingParams(temperature=0.0, max_tokens=8, ignore_eos=True))
     llm.stop_profile()
 
     suffix = "" if args.tp == 8 else f"_tp{args.tp}"

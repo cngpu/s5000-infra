@@ -157,10 +157,13 @@ def fused_add_rmsnorm_fp8_group_quant(
     out_bf16: Optional[torch.Tensor] = None,
     is_scale_transposed: bool = False,
     scale_ue8m0: bool = False,
+    *,
+    residual_out: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Single-pass Residual Add (in-place on residual) + RMSNorm + 1x128 FP8 E4M3 quant.
+    """Single-pass Residual Add + RMSNorm + 1x128 FP8 E4M3 quant.
 
-    Returns (out_q, out_s, residual). If out_bf16 is provided, also writes BF16/FP16
+    Returns (out_q, out_s, residual_out), updating residual in-place when no
+    residual_out is supplied. If out_bf16 is provided, also writes BF16/FP16
     normalized activations in the same pass (useful when MoE router needs BF16 alongside FP8).
     """
     tokens, hidden = input.shape
@@ -172,9 +175,11 @@ def fused_add_rmsnorm_fp8_group_quant(
         out_s = torch.empty(s_shape, device=input.device, dtype=torch.float32)
     write_bf16 = out_bf16 is not None
     bf16_arg = out_bf16 if write_bf16 else _dummy_tensor(input.device, input.dtype)
+    residual_out = residual if residual_out is None else residual_out
     _rmsnorm_fp8_mod().fused_rmsnorm_fp8_group_quant(
         input,
         residual,
+        residual_out,
         weight,
         out_q,
         out_s,
@@ -186,7 +191,7 @@ def fused_add_rmsnorm_fp8_group_quant(
         bool(is_scale_transposed),
         bool(scale_ue8m0),
     )
-    return out_q, out_s, residual
+    return out_q, out_s, residual_out
 
 
 def fused_rmsnorm_fp8_group_quant(
@@ -213,6 +218,7 @@ def fused_rmsnorm_fp8_group_quant(
     bf16_arg = out_bf16 if write_bf16 else dummy
     _rmsnorm_fp8_mod().fused_rmsnorm_fp8_group_quant(
         input,
+        dummy,
         dummy,
         weight,
         out_q,
