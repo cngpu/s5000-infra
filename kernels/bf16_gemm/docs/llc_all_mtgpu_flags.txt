@@ -1,0 +1,166 @@
+  --disable-mtgpu-loop-unroll                                           - disable MTGPU Target specific Loop Unroll
+  --disable-mtgpu-promote-alloca-to-vector                              - Disable promote alloca to vector
+  --enable-mtgpu-fold-operand                                           - Enable fold operand
+  --enable-mtgpu-int64-src2-opt                                         - Enable optimize src2 of int64 at MTGPUFoldOperand stage
+  --enable-mtgpu-prera-optimization                                     - Enable PreRA Optimization
+    =mtgpu-postra                                                       -   Run PowerPC PostRA specific scheduler
+    =mtgpu-max-ilp                                                      -   Run compute scheduler to maximize ilp
+    =mtgpu-max-occupancy                                                -   Run compute scheduler to maximize occupancy
+  --mtgpu-alloc-shared-memory-from-zero                                 - MTGPU alloc shared memory from 0(don't reserve)
+  --mtgpu-always-sf-strategy=<value>                                    - For test: some MIs must set fence, different strategy to choose: 1. Keep the last explict dep. 2. Remove removable dep and build a dummy one.
+  --mtgpu-assume-nested-constant-as-global                              - Assume nested pointers loaded from constant memory as global address space
+  --mtgpu-attr-alloc-first                                              - alloc attr first for case with large register usages
+  --mtgpu-avoid-cycle-in-copy-bundle                                    - Using a full copy instead of creating  a bundle of partial copies. This avoids potential cyclic dependencies in copy bundles for large register tuples
+  --mtgpu-boost-vreg-alloc-priority                                     - MTGPU boost special VReg classes allocation priority
+  --mtgpu-combine-fadd-with-burst                                       - Enable combining multi Fadd instr to single burst instr.
+  --mtgpu-combine-fop-instr                                             - Combine FOP Instr for MTGPU after reg alloc.
+  --mtgpu-combine-instr-with-burst                                      - Enable combining multi FP64/FOP instr to single burst instr.
+  --mtgpu-complex-promote-alloca-opt                                    - Enable complex promote alloca opt.
+  --mtgpu-complex-promote-alloca-tiny-offset-hint                       - hint that offset of mem access offset of promotable alloca private variables will not exceed INT_MAX. (Make sense only when EnableComplexPromoteAlloca=true)
+  --mtgpu-control-flow-mode=<int>                                       - control flow mode is 0 for scenarioswithout reg spill and 1 for normal scenarios
+  --mtgpu-dce-in-ra                                                     - Enable machine DCE inside regalloc
+  --mtgpu-disable-coalesce-to-wide-rc                                   - Disable MTGPU coalesce rc to a wide rc.
+  --mtgpu-disable-prv-64bit-offset                                      - MTGPU disable private memory 64 bit offset calculation
+  --mtgpu-disable-reg-indirect-access                                   - Do not align and prefetch loops
+  --mtgpu-dump-device-metadata                                          - Dump MTGPU Metadata of Device Function and Const Calc Function
+  --mtgpu-dump-metadata                                                 - Dump MTGPU Metadata of YAML
+  --mtgpu-dynamic-div64-strategy                                        - Expand 64-bit division with dynamic comparsion to try to jump to 32-bit division.
+  --mtgpu-early-alloc-shared-for-imm                                    - MTGPU alloc shared register from limm in isel
+  --mtgpu-early-ifcvt                                                   - Run early if-conversion
+  --mtgpu-early-inline-all                                              - Inline all functions early
+  --mtgpu-enable-Internal64-instr                                       - Enable instructions which use 64bits internal regs.
+  --mtgpu-enable-add-mutex-to-idf                                       - Use mutex around IDF in syncthreads
+  --mtgpu-enable-better-shrink                                          - Enable better shrink
+  --mtgpu-enable-clustered-low-occupancy-reschedule                     - enable clustered low occupancy rescheduling for ILP scheduling stage.
+  --mtgpu-enable-const-calc                                             - Extract constant calculation program for every kernel.
+  --mtgpu-enable-const-calc-redundant-check                             - Enable redundant check in const calc.
+  --mtgpu-enable-const-ld-L1-persist                                    - Enable global l1 persist to optimize const ld
+  --mtgpu-enable-cse                                                    - MTGPU enable common-sub-expr elimination.
+  --mtgpu-enable-end-workaround=<value>                                 - WorkAround for END in PH1
+  --mtgpu-enable-extend-live-range                                      - Enable Extend US Live Range
+  --mtgpu-enable-frame-complex-pattern                                  - To be tested on perf: Enable frame access complex pattern to use pseudo frame DMA instrs to avoid large liverange reg in same BB on simple condition.
+  --mtgpu-enable-got                                                    - all choose GOT to access global-variables
+  --mtgpu-enable-hg-fence-opt                                           - Enable HG fence opt
+  --mtgpu-enable-high-latency-schedule                                  - Disable High Latency scheduling stage.
+  --mtgpu-enable-instr-prefetch                                         - enable instruction prefetch in const calc program
+  --mtgpu-enable-int-hidden                                             - enable INT hidden by FOP mutation
+  --mtgpu-enable-internal-reg-opt-after-post-sched                      - Enable Internal Reg Opt After PostRA Sched
+  --mtgpu-enable-internal-regs-ra                                       - Enable internal register allocation using LLVM custom RA
+  --mtgpu-enable-ldlms-opt                                              - Combine load GM and store LM of divergent address to Memcpy_GM_to_LM
+  --mtgpu-enable-load-hidden                                            - enable load hidden by normal instrs
+  --mtgpu-enable-lsu-imm-offset                                         - MTGPU enable LSU immediate offset
+  --mtgpu-enable-machine-sink                                           - Enable machine sink
+  --mtgpu-enable-max-ilp-scheduling-strategy                            - Enable scheduling strategy to maximize ILP for a single wave
+  --mtgpu-enable-memory-legalize                                        - Run mtgpu memory legalizer to process atomic with memory ordering.
+  --mtgpu-enable-multicore-atomic                                       - Enable multi-core global atomic operation
+  --mtgpu-enable-postra-sched                                           - enable post-ra scheduler
+  --mtgpu-enable-preisel-sinking                                        - Enable llvm sinking pass
+  --mtgpu-enable-prera-rematafe                                         - enable Process Rematerializable Instructions in Schedule
+  --mtgpu-enable-prv-hw-layout                                          - MTGPU enable private memory hardware layout
+  --mtgpu-enable-rewrite-partial-reg-uses                               - Enable rewrite partial reg uses pass
+  --mtgpu-enable-shrink                                                 - Enable instruction shrinking
+  --mtgpu-enable-simplifycfg-before-slsr                                - Enable CFG simplification before SLSR
+  --mtgpu-enable-slsr                                                   - Enable SLSR to eliminate common sub-expr
+  --mtgpu-enable-srd                                                    - Enable srd address transform of kernel ptr args in const calculation.
+  --mtgpu-enable-sync-use-barrier                                       - Use barrier instead of IDF in syncthreads
+  --mtgpu-enable-unclustred-high-rp-reschedule                          - Enable unclustred high register pressure reduction scheduling stage.
+  --mtgpu-enable-us-live-range-opt                                      - Enable US Live Range Optimization
+  --mtgpu-enchanced-minreg-schedule                                     - a temp option to avoid spill
+  --mtgpu-expand-fast-div16-8                                           - Expand fast 16/8bit integer division
+  --mtgpu-expand-fast-div32                                             - Expand fast 32bit integer division
+  --mtgpu-exper-high-latency-sched                                      - Run mtgpu scheduler for high latency scheduling (experimental)
+  --mtgpu-export-constant-to-dynsym                                     - Export static constant symbols to .dynsym for dynamic linking.
+  --mtgpu-extend-liverange                                              - Enable HG unused dst reg's live range to other used dst
+  --mtgpu-extend-liverange-sl-reg                                       - Extend live-range for SL source operands
+  --mtgpu-extend-liverange-temp-attr-reg                                - Extend live-range for TEMP/ATTR source operands
+  --mtgpu-extract-fma                                                   - extract FMA instructions to const calc program
+  --mtgpu-extract-normal                                                - normal extraction for const calc instr
+  --mtgpu-fastmath                                                      - MTGPU enable fast math instrs.
+  --mtgpu-fold-after-const-calc                                         - Enable fold after constant calculation.
+  --mtgpu-fold-bit                                                      - Enable fold bit at MTGPUFoldOperand stage
+  --mtgpu-fold-bit-weak                                                 - Enable fold bit at MTGPUFoldOperand stage
+  --mtgpu-fold-global-ldst                                              - Enable fold global ldst at MTGPUFoldOperand stage
+  --mtgpu-fop-reorder-scheduling                                        - MTGPU Post RA FOP Reorder ReScheduling
+  --mtgpu-force-wave32                                                  - A temporary option to control compiler to use PH1 hardware resource configurations, such as wave mode, internal reg count and so on, but use SUDI/QY ISA before encoding modification finishes.
+  --mtgpu-frame-access-use-rs                                           - Use RegScavenger to obtain register to save calculated frame access physical address.
+  --mtgpu-group-dim                                                     - group vector dim from scalar
+  --mtgpu-high-latency-instrs-lifting-as-possible                       - MTGPU Lift High Latency Instrs as possible
+  --mtgpu-high-latency-scheduling                                       - MTGPU Post RA High Latency ReScheduling
+  --mtgpu-if-convert                                                    - Convert if into predicate instructions
+  --mtgpu-ilp                                                           - Enable using ilp scheduler.
+  --mtgpu-inline-printf                                                 - Inline Printf function call
+  --mtgpu-inlne-asm-ra-opt                                              - Enable inline-asm RA opt.
+  --mtgpu-inst-move-limit                                               - Limit instruction moving dstance durinig scheduling stage.
+  --mtgpu-internalize-symbols                                           - Enable elimination of non-kernel functions and unused globals
+  --mtgpu-latency-hidden-mutation                                       - Enable high latency instr shadow hidden mutation in post-RA.
+  --mtgpu-licm                                                          - Enable loop invariant code motion.
+  --mtgpu-load-cluster-mutation                                         - Enable load cluster mutation optimization
+  --mtgpu-load-store-2d                                                 - Enable load store 2D
+  --mtgpu-load-store-opt                                                - Enable load store optimizer
+  --mtgpu-load-store-vectorizer                                         - Enable load store vectorizer
+  --mtgpu-ls2d-max-collect-instrs=<uint>                                - Maximum number of Insts collected for MTGPU Load Store 2D merge
+  --mtgpu-max-attr-reg=<uint>                                           - set max attr regiter for MTGPU
+  --mtgpu-max-temp-reg=<uint>                                           - set max temp register for MTGPU
+  --mtgpu-maxregcnt=<uint>                                              - set max us reg count for MTGPU
+  --mtgpu-mem-intrinsic-expand-size=<uint>                              - Set max mem intrinsic element size to expand in IR.
+  --mtgpu-memory-sched-mutation                                         - Enable memory sched mutation optimization
+  --mtgpu-minimum-temp-reg                                              - minumum temp reg to avoid insufficient hardware resources.
+  --mtgpu-minreg                                                        - Enable using minreg scheduler.
+  --mtgpu-minreg-sched-forced                                           - Enable using forced minreg scheduler.
+  --mtgpu-musa-path=<string>                                            - Root directory for looking for libdevice.
+  --mtgpu-normal-access-GV                                              - Use normal DMA ld/st to access global variables. 
+  --mtgpu-op-to-libcall                                                 - Replace unsupported ops to lib function calls.
+  --mtgpu-opt-level=<int>                                               - MTGPU internal opt level.
+  --mtgpu-override-sched-target-occupancy=<uint>                        - Override scheduler TargetOccupancy when non-zero.
+  --mtgpu-postra-internal-opt                                           - Enable internal register related operations and optimizations at PostRA stage
+  --mtgpu-postra-internal-opt-method=<value>                            - Post-RA internal register optimization methods
+  --mtgpu-postra-sched-max-look-ahead=<uint>                            - MTGPU Max Look Ahead Instr Num in PostRA Scheduling
+  --mtgpu-pre-64b-expand                                                - Expand 64bit opertions before Instrucitons select.
+  --mtgpu-prera-internal-opt                                            - Enable internal register related operations and optimizations at SSA stage
+  --mtgpu-prera-internal-opt-method=<value>                             - Pre-RA internal register optimization methods
+  --mtgpu-prera-internal-register-allocation                            - Enable internal register related operations and optimizations at SSA stage
+  --mtgpu-private-align=<uint>                                          - Private layout alignment provided by hardware.
+  --mtgpu-private-aligned-mem-intrinsic-expand                          - Whether to expand private memory intrinsic.
+  --mtgpu-private-memory-swizzle                                        - Invalid and temporary option for testing swizzling aggregate type on private memory manually.
+  --mtgpu-promote-alloca-to-vector-limit=<uint>                         - Maximum byte size to consider promote alloca to vector, should be less than 512 currently.
+  --mtgpu-promote-alloca-to-vector-num-reg-limit=<uint>                 - Maximum reg number to consider promote alloca to vector, should be less than 128 currently.
+  --mtgpu-promote-complex-alloca-disable-alloca-from=<uint>             - For test: disable promoting store users of complex alloca from debugAllocaIndex.
+  --mtgpu-promote-complex-alloca-disable-alloca-to=<uint>               - For test: disable promoting store users of complex alloca to debugAllocaIndex.
+  --mtgpu-promote-complex-alloca-disable-load                           - For test: disable promoting load users of complex alloca.
+  --mtgpu-promote-complex-alloca-disable-store                          - For test: disable promoting store users of complex alloca.
+  --mtgpu-promote-complex-alloca-disable-user-from=<uint>               - For test: disable promoting store users of complex alloca from debugUserIndex.
+  --mtgpu-promote-complex-alloca-disable-user-to=<uint>                 - For test: disable promoting store users of complex alloca to debugUserIndex.
+  --mtgpu-reflect-enable                                                - NVVM reflection, enabled by default
+  --mtgpu-register-pressure-computing                                   - MTGPU Register Pressure Computing
+  --mtgpu-relocatable-device-code                                       - Compile in relocatable device code mode.
+  --mtgpu-reorder-scheduling                                            - MTGPU Post RA Reorder Scheduling
+  --mtgpu-reserve-a0                                                    - reserve sl0 sl1
+  --mtgpu-reserve-sl01                                                  - Disable reserve sl0 sl1
+  --mtgpu-sap-reorder-scheduling                                        - MTGPU Post RA SAP Reorder ReScheduling
+  --mtgpu-save-mtx-temps                                                - Keep MTX inline temp files in the current directory
+  --mtgpu-schedule-metric-bias=<uint>                                   - Sets the bias which adds weight to occupancy vs latency. Set it to 100 to chase the occupancy only.
+  --mtgpu-schedule-relaxed-occupancy                                    - Relax occupancy targets for kernels which are memory bound (mtgpu-membound-threshold), or Wave Limited (mtgpu-limit-wave-threshold).
+  --mtgpu-set-preload-attr-num=<uint>                                   - Set preload attribute register number
+  --mtgpu-skip-minreg-sched-when-rp-inc                                 - Skip minreg scheduler when region regpressure incress.
+  --mtgpu-sl-num=<int>                                                  - Debug set max available sl# regs
+  --mtgpu-sl-uselimit=<int>                                             - Limit the use_size() in ModifyRegClassFor for ph1
+  --mtgpu-sqmma-sl-opt                                                  - Enable SQMMA opt for Slot reg reuse.
+  --mtgpu-store-cluster-mutation                                        - Enable store cluster mutation optimization
+  --mtgpu-struct-byval-alloca-size=<int>                                - Provide a threshold for alloca-size in struct-by-val optimization, where optimization is not performed for alloca sizes larger than this threshold.
+  --mtgpu-struct-byval-arg-load-opt                                     - Enable kernel struct byval arg load opt
+  --mtgpu-struct-byval-arg-opt-only-loop                                - Only optimize struct byval arg load in Loop. (Make sense only when EnableStructByvalArgLoadOpt=true)
+  --mtgpu-struct-byval-arg-tiny-offset-hint                             - hint that offset of mem access offset of struct byval arg will not exceed INT_MAX. (Make sense only when EnableStructByvalArgLoadOpt=true)
+  --mtgpu-tempint-prealloc                                              - Enable temp_int regs pre-allocation.
+  --mtgpu-tiny-offset-hint                                              - hint that offset of mem access op will not exceed INT_MAX.
+  --mtgpu-tme-load-opt                                                  - Enable TME Load Opt for Slot reg reuse.
+  --mtgpu-uniform-atomic                                                - Optimize for uniform val atomic ops.
+  --mtgpu-unroll-max-block-to-analyze=<uint>                            - Inner loop block size threshold to analyze in unroll for MTGPU
+  --mtgpu-unroll-runtime-local                                          - Allow runtime unroll for MTGPU if local memory used in a loop
+  --mtgpu-unroll-threshold-if=<uint>                                    - Unroll threshold increment for MTGPU for each if statement inside loop
+  --mtgpu-unroll-threshold-local=<uint>                                 - Unroll threshold for MTGPU if local memory used in a loop
+  --mtgpu-unroll-threshold-private=<uint>                               - Unroll threshold for MTGPU if private memory used in a loop
+  --mtgpu-use-fast-div32                                                - use fast div32 algo for int32 div/rem.
+  --mtgpu-use-fast-fdiv32                                               - use fast rcp+mul lowering for scalar f32 div; default is disabled unless manually enabled.
+  --mtgpu-use-imm-offset                                                - Use imm on stride_src (offset) of LDP/STP on PH1.
+  --mtgpu-use-sl                                                        - try assign all uniform value sl# regs
+  --mtgpu-volatile-cache-strategy=<value>                               - Volatile CFI stragety

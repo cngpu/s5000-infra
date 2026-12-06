@@ -1,0 +1,84 @@
+==PROF== 'python3' started, pid:2148031  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 0 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2148031 
+==PROF== 'python3' started, pid:2150509  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 1 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2150509 
+==PROF== 'python3' started, pid:2153212  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 2 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2153212 
+==PROF== 'python3' started, pid:2153305  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 3 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2153305 
+==PROF== 'python3' started, pid:2156175  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 4 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2156175 
+==PROF== 'python3' started, pid:2158641  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 5 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2158641 
+==PROF== 'python3' started, pid:2158974  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 6 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2158974 
+==PROF== 'python3' started, pid:2161503  
+==PROF== Profiling "1:0:gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 7 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2161503 
+==PROF== Capture finished. Path is "/tmp/bf16_gemm_w34012_g0/final_audit_v2/mcu_final_dit_ffn_up_tn.mcu-rep"  
+[2148031] python3.10@s5000-node 
+  187 - void raw_fop::gemm_dp_ws_256x256_s3<false, false, 4, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, unsigned short*, int, int, int, int, int, int) (60, 1, 1)x(640, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %         5.75 
+    Memory Throughput                %        27.66 
+    L1 Cache Throughput              %         3.46 
+    L2 Cache Throughput              %        26.16 
+    DDR Throughput                   %        27.66 
+    Duration                        ms         3.83 
+    Elapsed Cycles               cycle    6,695,923 
+    MP Active Cycles             cycle    6,660,570 
+    MP Frequency                   GHz         1.75 
+    DDR Frequency                  GHz         1.20 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    Memory Throughput     Gbyte/s       424.91 
+    Mem Busy                    %        26.16 
+    Max Bandwidth               %        27.66 
+    Mem Pipes Busy              %         1.85 
+    L1 Cache Hit Rate           %        75.00 
+    L2 Cache Hit Rate           %        53.61 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               640 
+    Grid Size                                                 60 
+    Registers Per Thread            register/thread          192 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block    196608.00 
+    Static Shared Memory Per Block       byte/block         0.00 
+    Threads                                  thread       38,400 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.25 
+    # MPs                                                     60 
+    # MPXs                                                    30 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 

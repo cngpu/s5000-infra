@@ -1,0 +1,84 @@
+==PROF== 'python3' started, pid:2215326  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 0 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2215326 
+==PROF== 'python3' started, pid:2215682  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 1 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2215682 
+==PROF== 'python3' started, pid:2218134  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 2 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2218134 
+==PROF== 'python3' started, pid:2220847  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 3 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2220847 
+==PROF== 'python3' started, pid:2221448  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 4 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2221448 
+==PROF== 'python3' started, pid:2223917  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 5 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2223917 
+==PROF== 'python3' started, pid:2226625  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 6 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2226625 
+==PROF== 'python3' started, pid:2229198  
+==PROF== Profiling "1:0:musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue" - 0 (1/1): Application replay pass 7 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2229198 
+==PROF== Capture finished. Path is "/tmp/bf16_gemm_w34012_g0/final_audit_v2/mcu_asm_sm_ffn_up_tn.mcu-rep"  
+[2215326] python3.10@s5000-node 
+  117 - musa_asm_bf16bf16bf16bf16gemm_nt_tce_768_256x320B128_squad_level_epilogue (60, 1, 1)x(768, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %        12.74 
+    Memory Throughput                %        33.52 
+    L1 Cache Throughput              %         3.44 
+    L2 Cache Throughput              %        24.76 
+    DDR Throughput                   %        33.52 
+    Duration                        us       254.99 
+    Elapsed Cycles               cycle      446,240 
+    MP Active Cycles             cycle      419,721 
+    MP Frequency                   GHz         1.75 
+    DDR Frequency                  GHz         1.20 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    Memory Throughput     Gbyte/s       514.92 
+    Mem Busy                    %        24.76 
+    Max Bandwidth               %        33.52 
+    Mem Pipes Busy              %         3.76 
+    L1 Cache Hit Rate           %        52.97 
+    L2 Cache Hit Rate           %        43.38 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               768 
+    Grid Size                                                 60 
+    Registers Per Thread            register/thread          160 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block         0.00 
+    Static Shared Memory Per Block       byte/block    196608.00 
+    Threads                                  thread       46,080 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.25 
+    # MPs                                                     60 
+    # MPXs                                                    30 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 

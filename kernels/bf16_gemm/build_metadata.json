@@ -1,0 +1,178 @@
+{
+  "built_in_s": 22.67,
+  "total_tus": 19,
+  "total_kernels": 174,
+  "tus": [
+    {
+      "name": "raw_tu1a_clean",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/raw_tu1a_clean/raw_tu1a_clean.host.o",
+      "kernels": 18,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "raw_tu1b_fop",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/raw_tu1b_fop/raw_tu1b_fop.host.o",
+      "kernels": 18,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "mut_k3_a13",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/mut_k3_a13/mut_k3_a13.host.o",
+      "kernels": 3,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "mut_k4",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/mut_k4/mut_k4.host.o",
+      "kernels": 3,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "mut_k9",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/mut_k9/mut_k9.host.o",
+      "kernels": 3,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "epi_256x256x32_s4",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/epi_256x256x32_s4/epi_256x256x32_s4.host.o",
+      "kernels": 6,
+      "split": false,
+      "as3": true,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_192x256_s3",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_192x256_s3/sk_192x256_s3.host.o",
+      "kernels": 3,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_dpsk_allrem",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_dpsk_allrem/sk_dpsk_allrem.host.o",
+      "kernels": 25,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "epi_w2_s3_serp",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/epi_w2_s3_serp/epi_w2_s3_serp.host.o",
+      "kernels": 21,
+      "split": true,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "epi_w2_s4_serp",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/epi_w2_s4_serp/epi_w2_s4_serp.host.o",
+      "kernels": 9,
+      "split": true,
+      "as3": true,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "epi_w2_s2_320_serp",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/epi_w2_s2_320_serp/epi_w2_s2_320_serp.host.o",
+      "kernels": 4,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w2_256_ultra",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w2_256_ultra/sk_w2_256_ultra.host.o",
+      "kernels": 11,
+      "split": true,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w2_192_3c",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w2_192_3c/sk_w2_192_3c.host.o",
+      "kernels": 3,
+      "split": false,
+      "as3": true,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w2_sb_128t",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w2_sb_128t/sk_w2_sb_128t.host.o",
+      "kernels": 11,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w2_sb_128x96",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w2_sb_128x96/sk_w2_sb_128x96.host.o",
+      "kernels": 6,
+      "split": true,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w2_pad_align",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w2_pad_align/sk_w2_pad_align.host.o",
+      "kernels": 1,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w3_dpsk_g2_a23",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w3_dpsk_g2_a23/sk_w3_dpsk_g2_a23.host.o",
+      "kernels": 14,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w3_320x256_tme",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w3_320x256_tme/sk_w3_320x256_tme.host.o",
+      "kernels": 9,
+      "split": false,
+      "as3": true,
+      "max_spill": 0,
+      "sum_spill": 0
+    },
+    {
+      "name": "sk_w3b_m64_n64",
+      "host_o": "/tmp/bf16_gemm_w34012_g0/build_wave3d_llvm_grand/sk_w3b_m64_n64/sk_w3b_m64_n64.host.o",
+      "kernels": 6,
+      "split": false,
+      "as3": false,
+      "max_spill": 0,
+      "sum_spill": 0
+    }
+  ]
+}

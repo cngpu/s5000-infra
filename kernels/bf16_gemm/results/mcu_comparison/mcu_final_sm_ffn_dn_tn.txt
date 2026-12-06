@@ -1,0 +1,84 @@
+==PROF== 'python3' started, pid:2164365  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 0 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2164365 
+==PROF== 'python3' started, pid:2166842  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 1 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2166842 
+==PROF== 'python3' started, pid:2167527  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 2 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2167527 
+==PROF== 'python3' started, pid:2169993  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 3 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2169993 
+==PROF== 'python3' started, pid:2172849  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 4 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2172849 
+==PROF== 'python3' started, pid:2172953  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 5 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2172953 
+==PROF== 'python3' started, pid:2175661  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 6 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2175661 
+==PROF== 'python3' started, pid:2178300  
+==PROF== Profiling "1:0:k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int)" - 0 (1/1): Application replay pass 7 
+==PROF== 'python3' exit, exit code(0)  
+==PROF== Disconnected from process 2178300 
+==PROF== Capture finished. Path is "/tmp/bf16_gemm_w34012_g0/final_audit_v2/mcu_final_sm_ffn_dn_tn.mcu-rep"  
+[2164365] python3.10@s5000-node 
+  108 - void raw::k_sk_2sub_256_s3<false, false, 1, 1>(MUtensorDescriptor_st, MUtensorDescriptor_st, int*, int, int, int, int, int, int, int, int) (60, 1, 1)x(640, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %         3.75 
+    Memory Throughput                %        41.18 
+    L1 Cache Throughput              %         3.40 
+    L2 Cache Throughput              %        27.59 
+    DDR Throughput                   %        41.18 
+    Duration                        us       262.32 
+    Elapsed Cycles               cycle      459,068 
+    MP Active Cycles             cycle      431,411 
+    MP Frequency                   GHz         1.75 
+    DDR Frequency                  GHz         1.20 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    Memory Throughput     Gbyte/s       632.59 
+    Mem Busy                    %        27.59 
+    Max Bandwidth               %        41.18 
+    Mem Pipes Busy              %         0.95 
+    L1 Cache Hit Rate           %        49.95 
+    L2 Cache Hit Rate           %        38.06 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               640 
+    Grid Size                                                 60 
+    Registers Per Thread            register/thread          192 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block    196608.00 
+    Static Shared Memory Per Block       byte/block         0.00 
+    Threads                                  thread       38,400 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.25 
+    # MPs                                                     60 
+    # MPXs                                                    30 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 

@@ -74,6 +74,20 @@ Unblocks co-located RL rollout/training (`verl` / `OpenRLHF` / `TRL`) and multim
   - **`fused_vision_rope_3d` (`fwd+bwd`)**: 128-bit vectorized `Pack8`/`float4` MUSA kernel supporting non-contiguous `Qwen3-VL` / `Qwen3.5` `qkv.unbind()` views directly (**`3.98×–5.82×` vs eager**, and **up to `1.25×` faster than `VeOmni` `muDNN`**).
   - **`musa_moe_grouped_gemm` (`fwd+bwd`)**: `MATE` MUBIN grouped GEMM autograd op with GPU-resident expert token counts (zero CPU sync, empty-expert safe): **`2.08×–2.55×` `fwd+bwd` speedup vs eager** (`4.2×–10.7×` faster than `torch._grouped_mm` on raw primitives).
 
+### 6. Track 6: Pure MUSA C++ + LLVM IR Core Training GEMM & Attention Kernels (`kernels/bf16_gemm/`, `kernels/fp8_gemm/`, `kernels/fa256_bwd/`, `kernels/bsa_mp31/`)
+Zero-`.mubin` / zero-`muBLAS`-fallback / zero-Triton pure-source `mp_31` compute kernels built directly on MUTLASS/MuTe TME + SQMMA + MTGPU `llc` backend passes (all verified on single MTT S5000 with 128 MiB L2 flush and alternating A/B timing):
+- **BF16 GEMM (`kernels/bf16_gemm/`)**: 19 TUs / 174 kernels (`0 B` spill across all kernels) covering `TN`/`NN`/`NT`, MoE small-M, LoRA skinny-N/short-K, arbitrary odd/non-16B-aligned shapes, and partition-camping-immune DP+Stream-K:
+  - **Suite A (25 standard LLM/DiT shapes)**: geomean **`378.67 TF` (`97.99%` of official assembly**; 25/25 ≥ 95.1%, peak `404.52 TF` / `101.8%`).
+  - **Suite B (17 extreme/MoE/LoRA/unaligned shapes)**: **17/17 PASS**, geomean **`235.14 TF` (`104.18%` of official assembly**; `odd_m3333_nt 134.6%`, `moe_m64_tn 129.5%`, `small_m512_nn 114.1%`).
+  - **`8192×8192×16384` (TN/NN/NT 3-buffer)**: **9/9 beat official assembly (`101.0%–101.8%`)**.
+- **Blockwise FP8 GEMM (`kernels/fp8_gemm/`)**: Both training granularities with **26/26 kernels strictly `0 B` spill & `0 B` static SMEM**:
+  - **Mode A `(1, 128, 128)`** (Fwd `NT` + native transpose-free `dX NN` + fused in-kernel `alpha` eliminating `1e-16` underflow cliffs): **`714.8–732.8 TF`** (**`98.6%`** raw `mudnn`, **`113.1%–113.6%`** E2E including eliminated transpose & scaling).
+  - **Mode B `(1, 1, 128)` Wgrad `dW`** (native `TN`/`NT`, FP32 `+=` `beta=1.0`, `beta=0.0`, BF16 RNE 16B `stcs_v4i32`, zero-TME unaligned fallback, `0 B` workspace): **`682.0–727.7 TF`** (**`119.2%–124.6%`** vs official `.mubin`; full 12-GEMM Transformer layer **`1.155×` E2E**).
+- **`head_dim=256` FlashAttention Backward (`kernels/fa256_bwd/`)**: Pure MUSA C++ `BHSD`/`BSHD` zero-copy, Packed `Varlen`, exact FP32 `dQ` atomic, and **100% bit-exact deterministic dual-kernel** modes with one-line `patch_mate_d256_bwd()` hot-swap:
+  - Peak **`289.07 TF`** (`69.6% @415.6T`, **`+74.9%`** vs `mate 0.2.5`); GQA Causal `16K` **`258.19 TF`** (**`+45.8%`**); deterministic up to **`225.61 TF`** (13/13 wins); `296/296` blocking verify + `250/250` async stress + `0` memcheck errors.
+- **Block-Sparse Attention (`kernels/bsa_mp31/`)**: Standalone pure MUSA C++ FWD + BWD + GPU CSR/CSC metadata for block sizes `(128, 64)`, `(128, 128)`, and `(64, 64)` (`D=128`, `BF16`/`FP16`, MHA/GQA, Causal, arbitrary `valid_bits`):
+  - `(128, 64)` FWD up to **`303.9 TF`** and zero-`k2q`-transpose 7-WarpSquad Q-Outer BWD up to **`330.7 TF`** (`79.6% @415.6T`); `(64, 64)` fine-grained F+B achieves **`1.24×–1.33×`** speedup over TileLang baselines.
+
 ---
 
 ## Repository Layout & Patches Index
@@ -86,6 +100,10 @@ Unblocks co-located RL rollout/training (`verl` / `OpenRLHF` / `TRL`) and multim
 | `kernels/sglang_hicache/` | Native `mp_31` vectorized `SGLang` HiCache JIT kernels (`uint4/uint2/uint32_t` + `kDLExtDev` + RAII `MusaDeviceGuard`). |
 | `kernels/musa_vmm/` | Native MUSA VMM `CuMemAllocator` (`muMemAddressReserve`/`Create`/`Map`/`SetAccess` + `MemPool` + `zero_async`) powering `vLLM` RL `sleep_mode`. |
 | `kernels/train_ops/` | `mp_31` autograd kernels (`fused_swiglu`, `fused_vision_rope_3d` for non-contiguous `qkv.unbind()`, and `MATE` MUBIN `musa_moe_grouped_gemm`). |
+| `kernels/bf16_gemm/` | Pure MUSA C++ + LLVM IR BF16 GEMM (19 TUs / 174 0-spill kernels, `TN`/`NN`/`NT`, MoE/LoRA/unaligned & DP+Stream-K). |
+| `kernels/fp8_gemm/` | Pure MUSA C++ + LLVM IR Blockwise FP8 GEMM: Mode A `(1,128,128)` (`NT` + native `NN` + fused `alpha`) & Mode B `(1,1,128)` Wgrad `dW`. |
+| `kernels/fa256_bwd/` | Pure MUSA C++ FlashAttention Backward (`head_dim=256`, zero-copy `BHSD`/`BSHD`, Packed `Varlen`, 100% bit-exact deterministic mode, `mate` hot-swap). |
+| `kernels/bsa_mp31/` | Standalone pure MUSA C++ Block-Sparse Attention (`(128,64)`, `(128,128)`, `(64,64)`, Q-Outer fused BWD, GPU CSR/CSC builder). |
 | `patches/0001..0005` | Upstream unified diffs: `0001` (`vllm-musa` `fuse_allreduce_rms`), `0002` (`vllm-musa` auto graph budget), `0003` (`MT-DeepEP` MUSA 5.2.0), `0004` (`SGLang` `mp_31` HiCache), `0005` (`Mooncake` MUSA 5.2.0 & offset/epoch-safe IPC). |
 | `microbench/` & `benchmarks/` | Reproducible 1-GPU / 2-GPU / 8-GPU hardware roofline, MTLink/CAR, overlap, `MT-DeepEP`, `SGLang`+`Mooncake`, and VMM+Training benchmarks (`results/*.json`). |
 | `tests/` | 7 `pytest` suites (179 tests across 1-GPU, 2-GPU P2P/IPC/VMM, and CPU-only fallback) executed by `scripts/verify_phase1.sh`. |
