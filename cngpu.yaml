@@ -1,0 +1,32 @@
+schema_version: cngpu-manifest/v1
+name: s5000-infra
+repo: https://github.com/cngpu/s5000-infra
+hardware: mtt-s5000
+status: verified
+summary: Full-stack MTT S5000 LLM inference, RL, and training infra (vLLM/SGLang patches, MUSA graph budgeting, KV/IPC/VMM, pure C++/LLVM IR BF16 & FP8 GEMM, FA256 & block-sparse attention).
+scope:
+  - inference
+  - fused-kernels
+  - kv-cache
+  - expert-parallel
+  - rl
+  - training-ops
+  - diagnostics
+frameworks:
+  - vLLM
+  - SGLang
+  - Mooncake
+  - MT-DeepEP
+  - VeOmni
+  - PyTorch (torch_musa)
+  - MATE
+capabilities:
+  python_package: s5000_opt
+  env_enable: S5000_OPT_ENABLE=1
+  doctor_provider: s5000_opt.doctor:run_doctor
+  profiler_provider: s5000_opt.profiler:profile_script
+  graph_budget_provider: s5000_opt.graph_budget:plan_musa_cudagraph_config
+  unlocks_commands:
+    - cngpu doctor (delegates deep MUSA/RDMA/ABI/JIT diagnostics to s5000_opt)
+    - cngpu profile (delegates PyTorch MUSA profiler & bottleneck classifiers to s5000_opt)
+    - cngpu opt status|check|enable|graph-budget
