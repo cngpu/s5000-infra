@@ -30,3 +30,65 @@ capabilities:
     - cngpu doctor (delegates deep MUSA/RDMA/ABI/JIT diagnostics to s5000_opt)
     - cngpu profile (delegates PyTorch MUSA profiler & bottleneck classifiers to s5000_opt)
     - cngpu opt status|check|enable|graph-budget
+    - cngpu cap (exposes 9 reusable mp_31 kernel packages + s5000_opt)
+provides:
+  - id: s5000-bf16-gemm
+    name: Pure C++/LLVM IR BF16 GEMM (bf16_gemm)
+    tasks: [gemm, bf16, matmul, kernel, linear, training, inference]
+    repo_path: kernels/bf16_gemm
+    python_module: kernels.bf16_gemm
+    verify_cmd: python3 kernels/bf16_gemm/bf16_gemm_mp31.py
+  - id: s5000-fp8-gemm
+    name: Pure C++/LLVM IR Blockwise FP8 GEMM (fp8_gemm)
+    tasks: [gemm, fp8, deepgemm, wgrad, kernel, training, inference]
+    repo_path: kernels/fp8_gemm
+    python_module: kernels.fp8_gemm
+    verify_cmd: python3 kernels/fp8_gemm/verify_release_12shapes.py
+  - id: s5000-fa256-bwd
+    name: Pure MUSA C++ FlashAttention head_dim=256 Backward (fa256_bwd)
+    tasks: [attention, flash-attention, fa256, backward, training, deterministic, kernel]
+    repo_path: kernels/fa256_bwd
+    python_module: kernels.fa256_bwd
+    verify_cmd: python3 kernels/fa256_bwd/test_verify_and_stress.py
+  - id: s5000-bsa-mp31
+    name: Pure MUSA C++ Block-Sparse Attention (bsa_mp31)
+    tasks: [attention, sparse-attention, block-sparse, long-context, training, kernel]
+    repo_path: kernels/bsa_mp31
+    python_module: kernels.bsa_mp31
+    verify_cmd: python3 kernels/bsa_mp31/test_bsa_mp31.py
+  - id: s5000-moe-fusion
+    name: Fused MoE SwiGLU/RMSNorm + FP8 Quantization (moe_fusion)
+    tasks: [moe, fp8, silu, swiglu, rmsnorm, quantization, vllm, inference, kernel]
+    repo_path: kernels/moe_fusion
+    python_module: kernels.moe_fusion
+    verify_cmd: python3 kernels/moe_fusion/verify_and_bench.py
+  - id: s5000-kvcacheio
+    name: Async Hierarchical KV Cache DMA Engine (musa_kvcacheio)
+    tasks: [kv-cache, kv-offload, dma, prefetch, pcie, vllm, sglang, long-context]
+    repo_path: kernels/musa_kvcacheio
+    python_module: kernels.musa_kvcacheio
+    verify_cmd: python3 kernels/musa_kvcacheio/test_correctness.py
+  - id: s5000-vmm-sleep
+    name: MUSA VMM RL Sleep-Mode Allocator (musa_vmm)
+    tasks: [vmm, sleep-mode, rl, memory, vllm, verl, openrlhf]
+    repo_path: kernels/musa_vmm
+    python_module: kernels.musa_vmm
+    verify_cmd: python3 tests/test_vmm_and_train_ops.py
+  - id: s5000-sglang-hicache
+    name: Native mp_31 SGLang HiCache JIT Kernel (sglang_hicache)
+    tasks: [sglang, hicache, kv-cache, prefix-cache, inference, kernel]
+    repo_path: kernels/sglang_hicache
+    python_module: kernels.sglang_hicache
+    verify_cmd: python3 tests/test_sglang_and_mooncake.py
+  - id: s5000-train-ops
+    name: S5000 Training Operators (train_ops)
+    tasks: [training, swiglu, rope, vision-rope, moe, grouped-gemm, veomni, kernel]
+    repo_path: kernels/train_ops
+    python_module: kernels.train_ops
+    verify_cmd: python3 tests/test_vmm_and_train_ops.py
+  - id: s5000-opt-runtime
+    name: Zero-Touch vLLM / SGLang / VeOmni Runtime Optimizer (s5000_opt)
+    tasks: [vllm, sglang, veomni, graph-budget, inference, serving, runtime]
+    repo_path: s5000_opt
+    python_module: s5000_opt
+    verify_cmd: cngpu opt check --json
