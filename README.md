@@ -1,5 +1,7 @@
 # s5000-infra: Production Inference, KV/RDMA Engines, RL Sleep-Mode & Training Toolkit for Moore Threads MTT S5000
 
+> **CNGPU Ecosystem:** [cngpu.org](https://cngpu.org) · Canonical cards, errata & baselines in [`cngpu/cngpu-data`](https://github.com/cngpu/cngpu-data) · Unified agent CLI in [`cngpu/cngpu-kit`](https://github.com/cngpu/cngpu-kit)
+>
 > **Blog write-up (EN / 中文 / Brief):** [ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000](https://ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000)
 
 An open-source hardware characterization suite, custom MUSA `mp_31` kernel library, multi-GPU PCIe Gen5 async KV cache DMA engine, MUSA 5.2.0 `MT-DeepEP` & `Mooncake` IPC/RDMA bring-up, `vLLM-MUSA` + `SGLang-MUSA` zero-touch runtime optimizer, native MUSA VMM RL `sleep_mode` allocator, `VeOmni`/PyTorch training operators, and `s5000-opt doctor` / `profile` diagnostics CLI for **Moore Threads MTT S5000 (`PH100` / 4th-gen MUSA "PingHu" `mp_31`)**.
