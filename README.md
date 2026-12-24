@@ -1,5 +1,7 @@
 # s5000-infra: Production Inference, KV/RDMA Engines, RL Sleep-Mode & Training Toolkit for Moore Threads MTT S5000
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 > **CNGPU Ecosystem:** [cngpu.org](https://cngpu.org) · Canonical cards, errata & baselines in [`cngpu/cngpu-data`](https://github.com/cngpu/cngpu-data) · Unified agent CLI in [`cngpu/cngpu-kit`](https://github.com/cngpu/cngpu-kit)
 >
 > **Blog write-up (EN / 中文 / Brief):** [ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000](https://ravenembodied-blog.chengpy23.workers.dev/posts/dissecting-mtt-s5000)

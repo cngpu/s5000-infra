@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.3.0"
 description = "Production vLLM-MUSA & SGLang-MUSA toolkit, mp_31 MoE/HiCache/Training kernels, PCIe Gen5 KV DMA, Mooncake MUSA 5.2 IPC, and MUSA VMM sleep-mode for Moore Threads MTT S5000"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 authors = [{ name = "S5000-Infer-Opt Contributors" }]
 dependencies = [
     "numpy",
